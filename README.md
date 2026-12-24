@@ -2,11 +2,34 @@
 
 A Windows 11 desktop companion that lives on the desktop, responds to care and reminds you to take breaks.
 
-## Project status
+## Phase 1 · v0.1.0
 
-**v0.0.0** captures the design before implementation. There is no executable in this checkpoint.
+Open **Tamagachi.exe** on Windows 11 x64. Pip, a red panda with a sprout, appears near the bottom-right corner of your primary display. No installer, network connection or account is required.
 
-The planned stack is Rust for Windows x64, Win32 layered windows, Direct2D for compositing modular sprites, and SQLite for local saves. Idle rendering should stop when the sprite is still. The first milestone measures CPU and memory use on Windows.
+| Action | Result |
+| --- | --- |
+| Drag Pip | Move the pet, including between monitors |
+| Click and release | Pip smiles and shows a heart |
+| Right-click Pip or the tray icon | Pause motion, change size, reset position, hide or exit |
+| Click the tray icon | Hide or show Pip |
+| Open the app again | Return the existing pet to its starting spot |
+
+Windows may put Pip's tray icon under the arrow next to the clock. If the shell rejects the icon, the app keeps Pip visible and retries registration. The **Hide Pip** command stays disabled until registration succeeds.
+
+Phase 1 uses an original placeholder sprite. Positions and preferences reset on exit. Care, genetics, progression and timers come in later phases.
+
+## Building on Windows
+
+With stable Rust for Windows x64 and its linker installed, run the following in the project root. The project uses the Rust standard library and Windows APIs with no external crates.
+
+```powershell
+cargo fmt --check
+cargo test --locked
+cargo build --release --locked
+cargo run --example package --locked
+```
+
+The last step embeds the Explorer icon in `dist/Tamagachi.exe`. See [Phase 1 checks and measurements](docs/phase-1.md) for the desktop tests.
 
 ## Milestones
 
