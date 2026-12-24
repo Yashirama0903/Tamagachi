@@ -1,0 +1,32 @@
+# Rust and Windows build outputs
+target/
+dist/
+*.pdb
+*.exe
+*.msi
+*.obj
+
+# Runtime data
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.log
+saves/
+settings.local.*
+
+# Secrets and machine-local files
+.env
+.env.*
+!.env.example
+*.pem
+*.pfx
+*.key
+.cargo/credentials*
+.idea/
+.vs/
+.vscode/
+Thumbs.db
+Desktop.ini
