@@ -1,8 +1,10 @@
 //! One UI thread owns the window. State is copied across callbacks so a nested
 //! Win32 message never holds a mutable borrow through a call into user32.
+mod desktop;
 mod drawing;
 mod fetch;
 mod panel;
+mod route;
 use crate::care::{now, Action, Care};
 const PLAY: usize = 4;
 const END_FETCH: usize = 6;
@@ -62,7 +64,6 @@ struct State {
     note: &'static str,
     cycle: u32,
     stay: bool,
-    forward: bool,
     walk: u32,
     stroke: Option<(Point, std::time::Instant)>,
     distance: i32,
@@ -111,6 +112,7 @@ unsafe fn monitor(pt: Point) -> Monitor {
         };
         m.bounds = m.work;
     }
+    m.work = desktop::work(&m, GetDpiForSystem());
     m
 }
 unsafe fn cursor() -> Point {
@@ -142,18 +144,7 @@ unsafe fn layer(h: Handle) {
         return;
     }
     SetWindowPos(h, 1, 0, 0, 0, 0, flags); // HWND_BOTTOM also clears topmost
-    let class = wide("SHELLDLL_DefView");
-    let mut host = GetShellWindow();
-    if host == 0 || FindWindowExW(host, 0, class.as_ptr(), null()) == 0 {
-        let worker = wide("WorkerW");
-        host = 0;
-        for _ in 0..64 {
-            host = FindWindowExW(0, host, worker.as_ptr(), null());
-            if host == 0 || FindWindowExW(host, 0, class.as_ptr(), null()) != 0 {
-                break;
-            }
-        }
-    }
+    let host = desktop::host();
     if host != 0 {
         let above = GetWindow(host, 3); // GW_HWNDPREV
         if above != h {
@@ -238,7 +229,7 @@ unsafe fn reposition(h: Handle, reset: bool, dpi: u32) {
             y: middle.y - side / 2,
         }
     };
-    draw(h, clamp(p, r, side), side, s.pose);
+    draw(h, route::safe(p, r, side), side, s.pose);
     panel::paint(h);
 }
 unsafe fn grab(h: Handle, p: Point) {
@@ -295,7 +286,7 @@ unsafe fn drop_pet(h: Handle) {
     });
     let p = pos(h);
     let side = state().side;
-    let at = clamp(p, monitor(center(p, side)).work, side);
+    let at = route::safe(p, monitor(center(p, side)).work, side);
     SetWindowPos(h, 0, at.x, at.y, 0, 0, MOVE_ONLY);
     pose(
         h,
@@ -483,6 +474,40 @@ unsafe fn rub(h: Handle, lp: isize) {
         act(h, Action::Rub)
     }
 }
+unsafe fn roam(h: Handle) -> Pose {
+    let s = state();
+    let at = pos(h);
+    let area = monitor(center(at, s.side)).work;
+    let range_x = (area.right - area.left - s.side).max(0);
+    let range_y = (area.bottom - area.top - s.side).max(0);
+    let destinations = [
+        (22, 35),
+        (78, 14),
+        (90, 78),
+        (34, 86),
+        (46, 12),
+        (87, 39),
+        (17, 61),
+        (61, 92),
+        (46, 52),
+    ];
+    for i in 0..destinations.len() {
+        let (x, y) = destinations[(s.walk as usize + i) % destinations.len()];
+        let goal = Point {
+            x: area.left + range_x * x / 100,
+            y: area.top + range_y * y / 100,
+        };
+        let (start, end) = route::plan(at, goal, area, s.side);
+        if start != at {
+            SetWindowPos(h, 0, start.x, start.y, 0, 0, MOVE_ONLY);
+        }
+        if route::distance(start, end) > s.side as f64 * 0.65 {
+            edit(|s| s.walk = s.walk.wrapping_add(1 + i as u32));
+            return Pose::Trot(0, end.x > start.x);
+        }
+    }
+    Pose::Idle
+}
 unsafe fn animate(h: Handle) {
     let s = state();
     let next = match s.pose {
@@ -493,36 +518,29 @@ unsafe fn animate(h: Handle) {
         Pose::Wag(i) if i < 7 => Pose::Wag(i + 1),
         Pose::Hungry(i) if i < 4 => Pose::Hungry(i + 1),
         Pose::Bounce(i) if i < 9 => Pose::Bounce(i + 1),
-        Pose::Trot(i, right) if i < 54 && !s.panel_open && !s.stay => {
+        Pose::Trot(i, right) if !s.panel_open && !s.stay => {
             let at = pos(h);
-            let r = monitor(center(at, s.side)).work;
             let pt = cursor();
             let mid = center(at, s.side);
-            if (pt.x - mid.x).abs() < s.side / 2 + 24 && (pt.y - mid.y).abs() < s.side / 2 + 24 {
+            if (pt.x - mid.x).abs() < s.side / 2 + 6 && (pt.y - mid.y).abs() < s.side / 2 + 6 {
                 Pose::Idle
+            } else if route::changed() {
+                roam(h)
             } else {
-                let stride = scale(progress::nature(s.kind).pace, GetDpiForWindow(h));
-                let x = at.x + if right { stride } else { -stride };
-                // Wander across a few different heights and regularly come
-                // back down to the taskbar. Pinned pets never enter this path.
-                let height = (r.bottom - r.top - s.side).max(0);
-                let phase = s.walk as usize % 10;
-                let band = [100, 83, 72, 98, 100, 61, 28, 48, 80, 100][phase];
-                let target = r.top + height * band / 100 - 3;
-                let climb = (stride / 2).max(1);
-                let y = at.y + (target - at.y).clamp(-climb, climb);
-                let p = clamp(Point { x, y }, r, s.side);
-                let turn = p.x != x;
-                if turn {
-                    edit(|s| s.forward = !right);
-                }
-                let gait = Pose::Trot(i + 1, right ^ turn);
+                let stride = scale(progress::nature(s.kind).pace + 3, GetDpiForWindow(h));
+                let (p, done) = route::next(at, stride as f64, s.side);
+                let facing = if at.x == p.x { right } else { p.x > at.x };
+                let gait = if done {
+                    Pose::Idle
+                } else {
+                    Pose::Trot(i.wrapping_add(1), facing)
+                };
                 draw(h, p, s.side, gait);
                 gait
             }
         }
         Pose::Idle => {
-            if fullscreen(h) {
+            if fullscreen(h) && !s.panel_open && s.on_top {
                 SetTimer(h, ANIMATE, 10000, 0);
                 return;
             }
@@ -542,8 +560,7 @@ unsafe fn animate(h: Handle) {
                             && !s.panel_open
                             && s.rest_until.is_none_or(|t| std::time::Instant::now() >= t) =>
                     {
-                        edit(|s| s.walk = s.walk.wrapping_add(1));
-                        Pose::Trot(0, s.forward)
+                        roam(h)
                     }
                     2 | 7 => Pose::Bounce(0),
                     1 | 4 => match progress::nature(s.kind).signature {
@@ -690,7 +707,7 @@ unsafe fn command(h: Handle, id: u32) {
             let s = state();
             let p = cursor();
             // The tray may be on a different monitor.
-            let at = clamp(
+            let at = route::safe(
                 Point {
                     x: p.x - s.side / 2,
                     y: p.y - s.side / 2,
@@ -705,6 +722,19 @@ unsafe fn command(h: Handle, id: u32) {
             layer(h);
         }
         17 => {}
+        18 => {
+            panel::close();
+            if state().hidden {
+                show(h, true);
+            }
+            edit(|s| {
+                s.paused = false;
+                s.stay = false;
+                s.rest_until = None;
+            });
+            let gait = roam(h);
+            pose(h, gait);
+        }
         14 => edit(|s| s.stay = !s.stay),
         20 if state().profile.is_none() => {
             DestroyWindow(h);
@@ -759,7 +789,17 @@ unsafe fn command(h: Handle, id: u32) {
         }
         _ => {}
     }
-    if matches!(id, 4..=6 | 14 | 15) {
+    let s = state();
+    if s.ready
+        && s.panel_open
+        && s.profile.is_some()
+        && !s.picker
+        && s.game.is_none()
+        && !matches!(id, 10 | 11 | 13 | 26)
+    {
+        SetTimer(h, DISMISS, 12000, 0);
+    }
+    if matches!(id, 4..=6 | 14 | 15 | 18) {
         store_care();
     }
 }
@@ -785,6 +825,7 @@ unsafe fn build_menu(s: State) -> Handle {
         item(24, 0, "&Care and stats");
         item(25, 0, "&Pets and quests");
         item(0, 0x800, "");
+        item(18, 0, "&Roam now");
         item(16, 0, "Move pet here");
         let options = CreatePopupMenu();
         if options != 0 {
@@ -913,7 +954,7 @@ unsafe extern "system" fn window(h: Handle, msg: u32, wp: usize, lp: isize) -> i
                     x: r.left,
                     y: r.top,
                 };
-                clamp(p, monitor(center(p, side)).work, side)
+                route::safe(p, monitor(center(p, side)).work, side)
             };
             draw(h, at, side, s.pose);
         }
@@ -976,7 +1017,7 @@ unsafe fn open() -> Result<Handle, &'static str> {
     }
     let side = scale(SIZES[size], GetDpiForSystem());
     let work = monitor(Point::default()).work;
-    let at = clamp(
+    let at = route::safe(
         Point {
             x: work.right - side - 32,
             y: work.bottom - side - 10,
@@ -1054,6 +1095,7 @@ unsafe fn open() -> Result<Handle, &'static str> {
 pub fn run() {
     unsafe {
         SetProcessDpiAwarenessContext(-4);
+        desktop::start();
         let lock = CreateMutexW(null(), 0, wide(r"Local\Tamagachi.Pip.v3").as_ptr());
         if lock != 0 && GetLastError() == 183 {
             let existing = FindWindowW(wide(CLASS).as_ptr(), null());

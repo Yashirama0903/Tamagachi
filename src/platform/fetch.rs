@@ -7,6 +7,7 @@ enum Stage {
     Ready,
     Held,
     Flying,
+    Chasing,
     Returning,
 }
 
@@ -25,7 +26,10 @@ pub(super) struct Game {
     last: Instant,
     start: Point,
     offset: Point,
-    runner: f64,
+    runner: Point,
+    landing: Point,
+    air: f64,
+    lift: (f64, f64),
     frame: u32,
     zoom: f64,
 }
@@ -45,15 +49,15 @@ impl Game {
             last: Instant::now(),
             start: Point::default(),
             offset: Point::default(),
-            runner: origin.x as f64,
+            runner: origin,
+            landing: origin,
+            air: 0.,
+            lift: (0., 0.),
             frame: 0,
             zoom: dpi as f64 / 96.,
         };
         g.park();
         g
-    }
-    fn floor(self) -> f64 {
-        (self.origin.y + self.side - self.diameter / 2 - 2) as f64
     }
     fn park(&mut self) {
         self.stage = Stage::Ready;
@@ -63,8 +67,12 @@ impl Game {
         } else {
             self.origin.x + self.side + margin
         } as f64;
-        self.y = self.floor();
+        self.y = (self.origin.y + self.side * 2 / 3) as f64;
         self.bound();
+        let ball = route::safe(self.at(), self.court, self.diameter);
+        let point = center(ball, self.diameter);
+        self.x = point.x as f64;
+        self.y = point.y as f64;
     }
     fn at(self) -> Point {
         Point {
@@ -76,10 +84,14 @@ impl Game {
         let r = self.diameter / 2;
         let left = (self.court.left + r) as f64;
         let top = (self.court.top + r) as f64;
-        self.x = self
-            .x
-            .clamp(left, ((self.court.right - r) as f64).max(left));
-        self.y = self.y.clamp(top, self.floor().max(top));
+        self.x = self.x.clamp(
+            left,
+            ((self.court.right - self.diameter + r) as f64).max(left),
+        );
+        self.y = self.y.clamp(
+            top,
+            ((self.court.bottom - self.diameter + r) as f64).max(top),
+        );
     }
     fn take(&mut self, p: Point) {
         self.stage = Stage::Held;
@@ -102,75 +114,96 @@ impl Game {
         self.vy += ((self.y - y) / dt - self.vy) * factor;
     }
     fn release(&mut self, p: Point) {
-        let dx = (p.x - self.start.x) as f64;
-        let dy = (p.y - self.start.y) as f64;
-        if dx.hypot(dy) < 5. * self.zoom && self.vx.hypot(self.vy) < 120. * self.zoom {
+        if route::distance(self.start, p) < 5. * self.zoom
+            && self.vx.hypot(self.vy) < 120. * self.zoom
+        {
             self.park();
             return;
         }
-        let z = self.zoom;
         self.stage = Stage::Flying;
-        self.vx = (self.vx * 0.77 + dx * 0.42).clamp(-1950. * z, 1950. * z);
-        self.vy = (self.vy * 0.65 + dy * 0.24).clamp(-1350. * z, 900. * z);
-        if self.floor() - self.y < 40. * z {
-            self.vy = self.vy.min(-290. * z);
-        }
         self.frame = 0;
+        self.air = 0.;
+        self.lift = (self.x, self.y);
+        let limit = 0.29
+            * ((self.court.right - self.court.left) as f64)
+                .hypot((self.court.bottom - self.court.top) as f64);
+        // A slow release places the ball at the pointer. A faster flick gives it momentum.
+        let speed = self.vx.hypot(self.vy);
+        let time = if speed < 65. * self.zoom {
+            0.
+        } else {
+            0.20f64.min(limit / speed)
+        };
+        self.x += self.vx * time;
+        self.y += self.vy * time;
+        self.bound();
+        let desired = Point {
+            x: self.x.round() as i32 - self.side / 2,
+            y: self.y.round() as i32 - self.side / 2,
+        };
+        let (start, dest) = route::plan(self.runner, desired, self.court, self.side);
+        self.runner = start;
+        let goal = if dest == clamp(desired, self.court, self.side) {
+            route::safe(self.at(), self.court, self.diameter)
+        } else {
+            Point {
+                x: dest.x + (self.side - self.diameter) / 2,
+                y: dest.y + (self.side - self.diameter) / 2,
+            }
+        };
+        self.landing = center(goal, self.diameter);
+        (self.x, self.y) = self.lift;
     }
-    // Integrate gravity and damped bounces before moving the runner. Only the
-    // transition back to Ready awards credit, even on a very short throw.
     fn advance(&mut self, dt: f64, speed: f64) -> bool {
-        if !matches!(self.stage, Stage::Flying | Stage::Returning) {
+        if !matches!(
+            self.stage,
+            Stage::Flying | Stage::Chasing | Stage::Returning
+        ) {
             return false;
         }
-        let z = self.zoom;
         self.frame = self.frame.wrapping_add(1);
-        let half = self.side as f64 / 2.;
-        let target = if self.stage == Stage::Flying {
-            self.vy += 2200. * z * dt;
-            self.x += self.vx * dt;
-            self.y += self.vy * dt;
-            let (x, y) = (self.x, self.y);
-            self.bound();
-            if self.x != x {
-                self.vx *= -0.58;
+        if route::changed() {
+            let (start, end) = route::plan(self.runner, route::goal(), self.court, self.side);
+            self.runner = start;
+            if self.stage == Stage::Returning {
+                self.origin = end;
+            } else {
+                self.landing = center(end, self.side);
             }
-            if self.y != y {
-                if y > self.y {
-                    self.vy = if self.vy > 170. * z {
-                        -self.vy * 0.46
-                    } else {
-                        0.
-                    };
-                    self.vx *= 0.72;
-                } else {
-                    self.vy = self.vy.abs() * 0.52;
-                }
-            }
-            if self.vx.abs() < 8. * z {
-                self.vx = 0.;
-            }
-            (self.x - half).clamp(
-                self.court.left as f64,
-                (self.court.right - self.side).max(self.court.left) as f64,
-            )
-        } else {
-            self.origin.x as f64
-        };
-        let stride = speed * z * dt;
-        self.runner += (target - self.runner).clamp(-stride, stride);
-        if self.stage == Stage::Flying
-            && (self.runner - target).abs() < half * 0.64
-            && self.y > self.floor() - half
-            && self.frame > 4
-            && self.vy.abs() < 530. * z
-        {
-            self.stage = Stage::Returning;
         }
-        if self.stage == Stage::Returning {
-            self.x = self.runner + half;
-            self.y = self.origin.y as f64 + half * 1.4;
-            if (self.runner - target).abs() < 0.5 && target == self.origin.x as f64 {
+        if self.stage == Stage::Flying {
+            self.air += dt;
+            let t = (self.air / 0.53).min(1.);
+            let (x, y) = self.lift;
+            let height = if t < 0.72 {
+                let u = t / 0.72;
+                4. * u * (1. - u) * 68.
+            } else {
+                let u = (t - 0.72) / 0.28;
+                4. * u * (1. - u) * 13.
+            };
+            let k = 1. - (1. - t).powi(2);
+            self.x = x + (self.landing.x as f64 - x) * k;
+            self.y = y + (self.landing.y as f64 - y) * k - height * self.zoom;
+            self.bound();
+            if t >= 1. {
+                self.stage = Stage::Chasing
+            }
+        } else if self.stage == Stage::Chasing {
+            self.x = self.landing.x as f64;
+            self.y = self.landing.y as f64;
+        }
+        let (at, done) = route::next(self.runner, speed * self.zoom * dt, self.side);
+        self.runner = at;
+        if self.stage == Stage::Chasing && done {
+            self.stage = Stage::Returning;
+            let (_, home) = route::plan(at, self.origin, self.court, self.side);
+            self.origin = home;
+        } else if self.stage == Stage::Returning {
+            self.x = (at.x + self.side / 2) as f64;
+            self.y = (at.y + self.side * 2 / 3) as f64;
+            self.bound();
+            if done {
                 self.park();
                 return true;
             }
@@ -202,7 +235,7 @@ unsafe fn follow(p: Point, release: bool) {
             g.release(p);
             if g.stage == Stage::Ready {
                 KillTimer(s.owner, PLAY);
-                SetTimer(s.owner, END_FETCH, 35000, 0);
+                SetTimer(s.owner, END_FETCH, 15000, 0);
             } else {
                 SetTimer(s.owner, PLAY, 25, 0);
             }
@@ -228,17 +261,14 @@ pub(super) unsafe fn tick(h: Handle) {
     let speed = progress::speed(s.kind, s.profile.map_or(0, |p| p.seed));
     let done = g.advance(dt, speed);
     edit(|s| s.game = Some(g));
-    let at = Point {
-        x: g.runner.round() as i32,
-        y: g.origin.y,
-    };
+    let at = g.runner;
     if done {
         KillTimer(h, PLAY);
         SetWindowPos(h, 0, at.x, at.y, 0, 0, MOVE_ONLY);
         act(h, Action::Fetch);
-        SetTimer(h, END_FETCH, 35000, 0);
+        SetTimer(h, END_FETCH, 15000, 0);
     } else {
-        let gait = Pose::Trot(((g.frame / 3) % 12) as u8, g.runner >= prev);
+        let gait = Pose::Trot(((g.frame / 3) % 12) as u8, g.runner.x >= prev.x);
         if state().pose != gait {
             draw(h, at, g.side, gait);
         } else {
@@ -297,9 +327,7 @@ pub(super) unsafe fn start(h: Handle) {
     let s = state();
     let ball = if s.ball == 0 { create() } else { s.ball };
     let work = monitor(center(pos(h), s.side)).work;
-    let mut at = clamp(pos(h), work, s.side);
-    at.y = work.bottom - s.side - 3;
-    at = clamp(at, work, s.side);
+    let at = route::safe(pos(h), work, s.side);
     let g = Game::new(at, s.side, work, GetDpiForWindow(h));
     if ball == 0 || !drawing::present(ball, g.diameter, Pose::Ball, g.at()) {
         edit(|s| s.note = "Ball unavailable. Try Play again.");
@@ -315,7 +343,7 @@ pub(super) unsafe fn start(h: Handle) {
     layer(h);
     draw(h, at, s.side, Pose::Idle);
     panel::open(h);
-    SetTimer(h, END_FETCH, 35000, 0);
+    SetTimer(h, END_FETCH, 15000, 0);
     ShowWindow(ball, SW_SHOWNOACTIVATE);
     place(g);
 }
@@ -345,14 +373,16 @@ pub(super) unsafe fn simulate(h: Handle) {
     assert_ne!(pos(state().ball), g.at());
     follow(target, true);
     let mut moved = false;
+    let mut vertical = false;
     for _ in 0..1200 {
         tick(h);
         moved |= pos(h).x != g.origin.x;
+        vertical |= (pos(h).y - g.origin.y).abs() > 45;
         if state().game.unwrap().stage == Stage::Ready {
             break;
         }
     }
-    assert!(moved);
+    assert!(moved && vertical);
     assert_eq!(pos(h), g.origin);
     assert_eq!(state().game.unwrap().stage, Stage::Ready);
 }
@@ -381,6 +411,39 @@ fn throws_stay_on_monitor_and_return_once() {
             assert!(a.y >= court.top && a.y + g.diameter <= court.bottom);
         }
         assert_eq!(rewards, 1);
-        assert_eq!(g.runner, -960.);
+        assert_eq!(g.runner, g.origin);
+    }
+}
+
+#[test]
+fn slow_release_lands_at_different_heights_and_returns() {
+    let court = Rect {
+        left: 10,
+        top: 10,
+        right: 1910,
+        bottom: 1008,
+    };
+    for y in [45, 170, 470, 810, 984] {
+        let mut g = Game::new(Point { x: 1550, y: 640 }, 120, court, 120);
+        g.take(center(g.at(), g.diameter));
+        let aim = Point { x: 735, y };
+        g.follow(aim, 0.02);
+        for _ in 0..35 {
+            g.follow(aim, 0.02)
+        }
+        g.release(aim);
+        assert_eq!(g.landing, aim);
+        let mut collected = false;
+        let mut returns = 0;
+        for _ in 0..480 {
+            returns += g.advance(0.025, 560.) as i32;
+            assert_eq!(g.at(), clamp(g.at(), court, g.diameter));
+            assert_eq!(g.runner, clamp(g.runner, court, g.side));
+            if g.stage == Stage::Returning && route::distance(center(g.runner, g.side), aim) < 62. {
+                collected = true;
+            }
+        }
+        assert!(collected);
+        assert_eq!(returns, 1);
     }
 }

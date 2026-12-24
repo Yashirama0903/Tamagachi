@@ -245,13 +245,14 @@ fn live_overlay() {
         assert_eq!(pos(h), p);
         edit(|s| {
             s.rest_until = None;
-            s.forward = false;
+            s.walk = 0;
         });
         if state().paused {
             command(h, 2);
         }
         let start = pos(h);
-        pose(h, Pose::Trot(0, false));
+        command(h, 18);
+        assert!(matches!(state().pose, Pose::Trot(..)));
         animate(h);
         if (cursor().x - center(start, state().side).x).abs() > state().side {
             assert!(pos(h).x < start.x);
