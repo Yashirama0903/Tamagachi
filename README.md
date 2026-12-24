@@ -1,47 +1,42 @@
 # Tamagachi
 
-A Windows 11 desktop companion that lives on the desktop, responds to care and reminds you to take breaks.
+A small, offline desktop pet for Windows 11 x64. Version 0.2.0 adds feeding, fetch, independent care histories and six original pixel pets.
 
-## Phase 1 · v0.1.0
+## Meet your pet
 
-Open **Tamagachi.exe** on Windows 11 x64. Pip, a red panda with a sprout, appears near the bottom-right corner of your primary display. No installer, network connection or account is required.
+Exit any older copy by right-clicking the pet and selecting **Exit Tamagachi**. Extract the ZIP and run **Tamagachi.exe**. The portable build is unsigned. It needs no installer or account.
 
-| Action | Result |
+The care card appears on launch. If it closes, click the pet once to reopen it. All care controls work without the tray icon.
+
+| What to do | How |
 | --- | --- |
-| Drag Pip | Move the pet, including between monitors |
-| Click and release | Pip smiles and shows a heart |
-| Right-click Pip or the tray icon | Pause motion, change size, reset position, hide or exit |
-| Click the tray icon | Hide or show Pip |
-| Open the app again | Return the existing pet to its starting spot |
+| Feed | Choose **Meal** for fullness or **Treat** for a bigger mood boost. Watch the stats change as your pet eats. |
+| Play | Choose **Play**. Click **Throw!** when the ball reaches the green area. The target moves between throws. Try for three catches. |
+| Pet | Move the pointer back and forth across the pet without holding a button. |
+| Rest | Choose **Nap** to regain energy. |
+| Switch pets | Click the green species name at the top of the card and select a portrait. |
+| Let your pet roam | Close the card with **×** and move the pointer away. Drag the pet to move it yourself. |
+| Change settings | Right-click the pet for **Stay in place**, **Pause motion**, size, position, tray status and exit. |
 
-Windows may put Pip's tray icon under the arrow next to the clock. If the shell rejects the icon, the app keeps Pip visible and retries registration. The **Hide Pip** command stays disabled until registration succeeds.
+Choose Pip the red panda, Ember the dragon, Biscuit the dog, Bao the panda, Miso the cat or Clover the rabbit. Each keeps its own fullness, mood, energy, health and bond. Time passes between visits. Pets cannot die in this build.
 
-Phase 1 uses an original placeholder sprite. Positions and preferences reset on exit. Care, genetics, progression and timers come in later phases.
+The app saves care to `%LOCALAPPDATA%\Tamagachi\care.sqlite3` and records the last selected pet in `active.pet`. Settings and window position reset on exit. If Windows refuses the tray icon, the pet stays accessible on the desktop and hiding is disabled.
 
 ## Building on Windows
 
-With stable Rust for Windows x64 and its linker installed, run the following in the project root. The project uses the Rust standard library and Windows APIs with no external crates.
+Use stable Rust for Windows x64 and its linker. The implementation uses the Rust standard library, Win32 and Windows SQLite with no third-party crates.
 
 ```powershell
 cargo fmt --check
-cargo test --locked
+cargo test --locked --all-targets
 cargo build --release --locked
 cargo run --example package --locked
 ```
 
-The last step embeds the Explorer icon in `dist/Tamagachi.exe`. See [Phase 1 checks and measurements](docs/phase-1.md) for the desktop tests.
+The packager adds the Explorer icon to `dist/v0.2.0/Tamagachi.exe`. See [care and play checks](docs/v0.2.0.md) and [original overlay checks](docs/phase-1.md).
 
-## Milestones
+## Roadmap
 
-1. Draggable overlay with transparent click-through areas and a tray menu.
-2. Randomized hatching, deterministic genetics and modular sprites.
-3. Offline care, bonding, critical warnings and a memorial log.
-4. A personality-weighted registry of 100 actions and reactions.
-5. Desktop icon parkour with screen-edge and taskbar fallbacks.
-6. Focus sessions and break reminders that preserve keyboard focus.
+Hatching, genetics, progression, additional ambient behaviours, desktop obstacle navigation and focus reminders remain future work. See the [project specification](docs/tamagotchi-codex-spec.md) and [development guide](docs/codex_model_intensity_guide.md).
 
-See the [project specification](docs/tamagotchi-codex-spec.md) and [development guide](docs/codex_model_intensity_guide.md).
-
-## Version history
-
-Each milestone gets a numbered Git checkpoint. To inspect an earlier version, select its tag or commit in GitHub. Local pet saves and personal settings stay on the device.
+Numbered Git tags preserve source versions. Live pet saves and personal settings stay off GitHub.

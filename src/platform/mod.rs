@@ -4,9 +4,10 @@ mod drawing;
 mod panel;
 use crate::care::{now, Action, Care, Fetch};
 const PLAY: usize = 4;
+const WELCOME: usize = 6;
 const REFRESH: usize = 5;
 mod ffi;
-use crate::sprite::Pose;
+use crate::sprite::{Pose, Species};
 use ffi::*;
 use std::{
     cell::Cell,
@@ -44,6 +45,9 @@ struct State {
     owner: Handle,
     panel: Handle,
     panel_open: bool,
+    picker: bool,
+    kind: Species,
+    sessions: [Option<Care>; 6],
     care: Care,
     save_error: bool,
     game: Option<Fetch>,
@@ -59,6 +63,7 @@ struct State {
     paused: bool,
     tray: bool,
     icon: Handle,
+    class_icon: Handle,
     restore_msg: u32,
     size: usize,
     side: i32,
@@ -142,12 +147,18 @@ unsafe fn arm(h: Handle) {
         Pose::Eat(..) => 170,
         Pose::Nap(_) => 420,
         Pose::Trot(..) => 60,
-        Pose::Wag(_) => 132,
+        Pose::Wag(_) => {
+            if s.kind == Species::Dog {
+                86
+            } else {
+                132
+            }
+        }
         Pose::Bounce(_) => 86,
         Pose::Hungry(_) => 320,
         Pose::Fetch(..) => 93,
         Pose::Rub(_) => 141,
-        _ => 1800,
+        _ => [1800, 1420, 1200, 2400, 1650, 1320][s.kind as usize],
     };
     SetTimer(h, ANIMATE, delay, 0);
 }
@@ -270,9 +281,68 @@ fn store_care() {
     let s = state();
     let failed = crate::save::path()
         .ok_or(())
-        .and_then(|p| crate::save::access(&p, 0, Some(s.care)))
+        .and_then(|p| crate::save::access(&p, s.kind as u8, Some(s.care)))
         .is_err();
     edit(|s| s.save_error = failed)
+}
+fn last_pet() -> Species {
+    if cfg!(test) {
+        return Species::default();
+    }
+    crate::save::path()
+        .and_then(|p| std::fs::read(p.with_file_name("active.pet")).ok())
+        .and_then(|b| Species::ALL.get(*b.first()? as usize).copied())
+        .unwrap_or_default()
+}
+unsafe fn choose(h: Handle, kind: Species) {
+    let old = state();
+    edit(|s| s.sessions[s.kind as usize] = Some(s.care));
+    let (mut care, error) = state().sessions[kind as usize]
+        .map(|c| (c, false))
+        .unwrap_or_else(|| read_care(kind as u8));
+    care.advance(now());
+    edit(|s| {
+        s.care = care;
+        s.save_error = error;
+        s.kind = kind;
+        s.picker = false;
+        s.note = "";
+        s.cycle = 0;
+        s.stroke = None;
+        s.distance = 0;
+    });
+    if !error && !cfg!(test) {
+        store_care();
+        if !state().save_error
+            && crate::save::path().is_none_or(|p| {
+                std::fs::write(p.with_file_name("active.pet"), [kind as u8]).is_err()
+            })
+        {
+            edit(|s| s.save_error = true)
+        }
+    }
+    let icon = drawing::tray_icon();
+    if icon != 0 {
+        edit(|s| s.icon = icon);
+        if state().tray {
+            notify(h, 1);
+        }
+        if old.icon != old.class_icon {
+            DestroyIcon(old.icon);
+        }
+    }
+    draw(
+        h,
+        pos(h),
+        state().side,
+        if state().paused {
+            Pose::Idle
+        } else {
+            Pose::Happy
+        },
+    );
+    arm(h);
+    panel::paint(h);
 }
 unsafe fn act(h: Handle, action: Action) {
     if state().hidden {
@@ -307,6 +377,7 @@ unsafe fn play(h: Handle) {
     }
     panel::open(h);
     edit(|s| {
+        s.picker = false;
         s.game = Some(Fetch::default());
         s.note = "Ready? Three throws!";
     });
@@ -329,7 +400,8 @@ unsafe fn toss(h: Handle) {
 }
 unsafe fn rub(h: Handle, lp: isize) {
     let s = state();
-    if s.grab.is_some()
+    if s.picker
+        || s.grab.is_some()
         || s.game.is_some()
         || matches!(s.pose, Pose::Eat(..) | Pose::Fetch(..) | Pose::Rub(..))
     {
@@ -432,7 +504,11 @@ unsafe fn notify(h: Handle, action: u32) -> bool {
     n.flags = 7;
     n.icon = state().icon;
     n.callback = TRAY;
-    let tip = wide("Tamagachi  •  Pip  |  Right-click for options");
+    let tip = wide(&format!(
+        "Tamagachi | {} the {} | Right-click for options",
+        state().kind.name(),
+        state().kind.label()
+    ));
     n.tip[..tip.len()].copy_from_slice(&tip);
     let ok = Shell_NotifyIconW(action, &mut n) != 0;
     #[cfg(test)]
@@ -474,6 +550,19 @@ unsafe fn show(h: Handle, visible: bool) {
 }
 unsafe fn command(h: Handle, id: u32) {
     match id {
+        25 => {
+            if state().hidden {
+                show(h, true)
+            }
+            KillTimer(h, PLAY);
+            edit(|s| {
+                s.picker = !s.picker;
+                s.game = None;
+                s.note = "";
+            });
+            panel::open(h);
+        }
+        30..=35 => choose(h, Species::ALL[(id - 30) as usize]),
         10 | 11 | 13 => {
             if state().hidden {
                 show(h, true)
@@ -495,6 +584,7 @@ unsafe fn command(h: Handle, id: u32) {
         21 => {
             KillTimer(h, PLAY);
             edit(|s| {
+                s.picker = false;
                 s.game = None;
                 s.note = ""
             });
@@ -516,6 +606,7 @@ unsafe fn command(h: Handle, id: u32) {
             );
         }
         24 => {
+            command(h, 21);
             if state().hidden {
                 show(h, true)
             }
@@ -554,13 +645,14 @@ unsafe fn menu(h: Handle) {
     item(11, 0, "Give a &treat");
     item(12, 0, "Play &fetch");
     item(13, 0, "Take a &nap");
+    item(25, 0, "Choose &pet…");
     item(14, if s.stay { 8 } else { 0 }, "Stay in place");
     item(23, 0, "Check tray icon");
     item(0, 0x800, "");
     item(
         1,
         if s.tray { 0 } else { 3 },
-        if s.hidden { "&Show Pip" } else { "&Hide Pip" },
+        if s.hidden { "&Show pet" } else { "&Hide pet" },
     );
     item(2, if s.paused { 8 } else { 0 }, "&Pause motion");
     item(3, 0, "&Reset position");
@@ -599,6 +691,18 @@ unsafe extern "system" fn window(h: Handle, msg: u32, wp: usize, lp: isize) -> i
             _ => {}
         },
         WM_TIMER => match wp {
+            WELCOME => {
+                KillTimer(h, WELCOME);
+                if s.panel_open && !s.picker && s.game.is_none() && s.note.is_empty() {
+                    let mut r = Rect::default();
+                    let p = cursor();
+                    if GetWindowRect(s.panel, &mut r) != 0
+                        && (p.x < r.left || p.x >= r.right || p.y < r.top || p.y >= r.bottom)
+                    {
+                        panel::close()
+                    }
+                }
+            }
             DRAG => {
                 let primary = if GetSystemMetrics(23) != 0 { 2 } else { 1 };
                 let mut p = Point::default();
@@ -659,7 +763,10 @@ unsafe extern "system" fn window(h: Handle, msg: u32, wp: usize, lp: isize) -> i
             // WM_DESTROY
             edit(|st| st.ready = false);
             notify(h, 2);
-            DestroyIcon(s.icon);
+            if s.class_icon != s.icon {
+                DestroyIcon(s.icon);
+            }
+            DestroyIcon(s.class_icon);
             PostQuitMessage(0);
         }
         _ if msg == s.restore_msg && msg != 0 => connect(h),
@@ -670,6 +777,8 @@ unsafe extern "system" fn window(h: Handle, msg: u32, wp: usize, lp: isize) -> i
 unsafe fn open() -> Result<Handle, &'static str> {
     let instance = GetModuleHandleW(null());
     let name = wide(CLASS);
+    let kind = last_pet();
+    edit(|s| s.kind = kind);
     let icon = drawing::tray_icon();
     if icon == 0 {
         return Err("Could not draw the tray icon.");
@@ -718,12 +827,14 @@ unsafe fn open() -> Result<Handle, &'static str> {
         DestroyIcon(icon);
         return Err("Could not create the pet window.");
     }
-    let (care, save_error) = read_care(0);
+    let (care, save_error) = read_care(kind as u8);
     let restore_msg = RegisterWindowMessageW(wide("TaskbarCreated").as_ptr());
     edit(|s| {
         *s = State {
             icon,
             restore_msg,
+            kind,
+            class_icon: icon,
             owner: h,
             care,
             save_error,
@@ -735,14 +846,18 @@ unsafe fn open() -> Result<Handle, &'static str> {
     if !draw(h, at, side, Pose::Idle) {
         DestroyWindow(h);
         DestroyIcon(icon);
-        return Err("Windows could not display Pip.");
+        return Err("Windows could not display your pet.");
     }
     edit(|s| s.ready = true);
     connect(h);
     ShowWindow(h, SW_SHOWNOACTIVATE);
     arm(h);
     if !cfg!(test) {
-        panel::open(h)
+        if !save_error {
+            store_care();
+        }
+        panel::open(h);
+        SetTimer(h, WELCOME, 14000, 0);
     }
     Ok(h)
 }

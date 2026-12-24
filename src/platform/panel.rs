@@ -123,11 +123,93 @@ impl Paper {
     unsafe fn paint(&self, s: State) {
         self.rect(0, 0, WIDTH, HEIGHT, 21, INK);
         self.rect(2, 2, WIDTH - 4, HEIGHT - 6, 19, PAPER);
-        self.text(19, 9, 160, 23, INK, true, false, "Pip");
+        self.text(
+            19,
+            9,
+            150,
+            22,
+            INK,
+            true,
+            false,
+            if s.picker {
+                "Pick a pet"
+            } else {
+                s.kind.name()
+            },
+        );
         self.rect(152, 15, 122, 29, 14, 0xd4f1e2);
-        self.text(152, 17, 122, 14, GREEN, true, true, "Red panda");
+        let label = format!("{}  ▾", s.kind.label());
+        self.text(
+            152,
+            17,
+            122,
+            14,
+            GREEN,
+            true,
+            true,
+            if s.picker { "Back" } else { &label },
+        );
         self.rect(288, 12, 34, 34, 17, 0xeee7dc);
         self.text(288, 12, 34, 22, INK, false, true, "×");
+        if s.picker {
+            self.text(
+                19,
+                45,
+                301,
+                14,
+                0x66556a,
+                false,
+                false,
+                "Each friend keeps their own stats.",
+            );
+            for (i, kind) in Species::ALL.into_iter().enumerate() {
+                let x = 16 + i as i32 % 3 * 104;
+                let y = 76 + i as i32 / 3 * 98;
+                let active = kind == s.kind;
+                self.rect(x, y, 96, 90, 12, if active { GREEN } else { 0xe6ded5 });
+                self.rect(
+                    x + 2,
+                    y + 2,
+                    92,
+                    86,
+                    10,
+                    if active { 0xd4f1e2 } else { 0xfff4de },
+                );
+                let img = crate::sprite::render(Pose::Idle, kind);
+                for (j, row) in img.iter().enumerate() {
+                    let mut start = 0;
+                    while start < 48 {
+                        let c = row[start];
+                        let mut end = start + 1;
+                        while end < 48 && row[end] == c {
+                            end += 1
+                        }
+                        if c != 0 {
+                            self.rect(
+                                x + 24 + start as i32,
+                                y + 8 + j as i32,
+                                (end - start) as i32,
+                                1,
+                                0,
+                                c & 0xffffff,
+                            )
+                        }
+                        start = end;
+                    }
+                }
+                self.text(
+                    x,
+                    y + 57,
+                    96,
+                    14,
+                    if active { GREEN } else { INK },
+                    true,
+                    true,
+                    kind.label(),
+                );
+            }
+            return;
+        }
         let hint = if s.save_error {
             "Save unavailable · session only"
         } else if s.note.is_empty() {
@@ -158,10 +240,16 @@ impl Paper {
                 INK,
                 false,
                 true,
-                if f.throws == 3 {
+                if f.throws == 3 && f.cooldown == 0 {
                     "Round complete!"
+                } else if f.cooldown > 0 {
+                    if (f.marker() - f.goal()).abs() <= 15 {
+                        "Great timing!"
+                    } else {
+                        "Aim for the green next time."
+                    }
                 } else {
-                    "Press Throw when the ball is in the green."
+                    "Tap Throw when the ball is in the green."
                 },
             );
             self.rect(20, 153, 296, 22, 11, 0xe9e1d9);
@@ -234,6 +322,19 @@ pub fn hit(x: i32, y: i32, game: bool) -> u32 {
     if (284..327).contains(&x) && (8..50).contains(&y) {
         return 20;
     }
+    if (148..278).contains(&x) && (10..50).contains(&y) {
+        return 25;
+    }
+    if state().picker {
+        if (16..320).contains(&x)
+            && (76..264).contains(&y)
+            && (x - 16) % 104 < 96
+            && (y - 76) % 98 < 90
+        {
+            return 30 + ((x - 16) / 104 + (y - 76) / 98 * 3) as u32;
+        }
+        return 0;
+    }
     if game && (204..259).contains(&y) {
         return match x {
             18..=104 => 21,
@@ -294,7 +395,13 @@ pub unsafe fn paint(h: Handle) {
     }
     #[cfg(test)]
     if let Ok(folder) = std::env::var("TAMAGACHI_PREVIEW") {
-        let name = if s.game.is_some() { "game" } else { "care" };
+        let name = if s.picker {
+            "pets"
+        } else if s.game.is_some() {
+            "game"
+        } else {
+            "care"
+        };
         let bytes = std::slice::from_raw_parts(bits.cast::<u8>(), (w * height * 4) as usize);
         std::fs::write(format!("{folder}/{name}-{w}x{height}.raw"), bytes).unwrap();
     }
@@ -363,6 +470,7 @@ pub unsafe fn create(owner: Handle) -> Handle {
     )
 }
 pub unsafe fn open(h: Handle) {
+    KillTimer(h, WELCOME);
     if state().panel == 0 {
         let panel = create(h);
         if panel == 0 {
@@ -384,9 +492,11 @@ pub unsafe fn close() {
         return;
     }
     KillTimer(s.owner, PLAY);
+    KillTimer(s.owner, WELCOME);
     KillTimer(s.owner, REFRESH);
     ShowWindow(s.panel, 0);
     edit(|s| {
+        s.picker = false;
         s.panel_open = false;
         s.game = None;
         s.note = ""

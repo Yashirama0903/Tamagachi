@@ -97,12 +97,16 @@ impl Fetch {
         100 - (t - 40).abs() * 5 / 2
     }
     pub fn goal(self) -> i32 {
-        [50, 72, 32][self.throws.min(2) as usize]
+        let round = self.throws.saturating_sub((self.cooldown > 0) as u8);
+        [50, 72, 32][round.min(2) as usize]
     }
     pub fn tick(&mut self) {
         if self.cooldown > 0 {
-            self.cooldown -= 1
-        } else {
+            self.cooldown -= 1;
+            if self.cooldown == 0 && self.throws < 3 {
+                self.step = 0;
+            }
+        } else if self.throws < 3 {
             self.step = self.step.wrapping_add(1)
         }
     }
@@ -114,7 +118,6 @@ impl Fetch {
         self.hits += hit as u8;
         self.throws += 1;
         self.cooldown = 26;
-        self.step = 0;
         Some(hit)
     }
 }
@@ -152,7 +155,9 @@ mod tests {
         let mut f = Fetch::default();
         for (step, expected) in [(20, true), (0, false), (13, true)] {
             f.step = step;
+            let release = (f.goal(), f.marker());
             assert_eq!(f.toss(), Some(expected));
+            assert_eq!((f.goal(), f.marker()), release);
             assert_eq!(f.toss(), None);
             for _ in 0..26 {
                 f.tick()

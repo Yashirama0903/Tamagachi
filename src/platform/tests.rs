@@ -130,6 +130,20 @@ fn live_overlay() {
         click(282, 220);
         assert_eq!(state().pose, Pose::Nap(0));
         assert_eq!(state().care.energy, 95);
+        let pip = state().care;
+        click(214, 30);
+        assert!(state().picker);
+        for i in 1..6 {
+            click(64 + (i % 3) * 104, 110 + (i / 3) * 98);
+            assert_eq!(state().kind, Species::ALL[i as usize]);
+            assert_eq!(state().care.full, 45);
+            click(50, 220);
+            assert_eq!(state().care.full, 79);
+            click(214, 30);
+        }
+        click(64, 110);
+        assert_eq!(state().kind, Species::RedPanda);
+        assert_eq!(state().care, pip);
         click(300, 30);
         assert!(!state().panel_open);
         let bond = state().care.bond;

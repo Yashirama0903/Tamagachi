@@ -23,7 +23,7 @@ fn wide(text: &str) -> Vec<u16> {
 fn main() {
     unsafe {
         let window = FindWindowW(
-            wide("Tamagachi.Pip.Overlay.v1").as_ptr(),
+            wide("Tamagachi.Pip.Overlay.v2").as_ptr(),
             wide("Tamagachi").as_ptr(),
         );
         let info = Identifier {

@@ -1,5 +1,5 @@
 use super::ffi::*;
-use crate::sprite::{scaled, Pose};
+use crate::sprite::{scaled_pet, Pose};
 use std::{mem::size_of, ptr::null_mut};
 
 // A top-down 32-bit BGRA surface. Opaque colours and zeroes are already premultiplied.
@@ -44,10 +44,11 @@ impl Surface {
             DeleteDC(dc);
             return None;
         }
-        scaled(
+        scaled_pet(
             pose,
             side as usize,
             std::slice::from_raw_parts_mut(bits, (side * side) as usize),
+            super::state().kind,
         );
         Some(Self {
             dc,

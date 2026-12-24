@@ -30,6 +30,59 @@ pub enum Pose {
     Hungry(u8),
 }
 
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Species {
+    #[default]
+    RedPanda,
+    Dragon,
+    Dog,
+    Panda,
+    Cat,
+    Rabbit,
+}
+impl Species {
+    pub const ALL: [Self; 6] = [
+        Self::RedPanda,
+        Self::Dragon,
+        Self::Dog,
+        Self::Panda,
+        Self::Cat,
+        Self::Rabbit,
+    ];
+    pub fn label(self) -> &'static str {
+        ["Red panda", "Dragon", "Dog", "Panda", "Cat", "Rabbit"][self as usize]
+    }
+    pub fn name(self) -> &'static str {
+        ["Pip", "Ember", "Biscuit", "Bao", "Miso", "Clover"][self as usize]
+    }
+    fn palette(self) -> [u32; 8] {
+        match self {
+            Self::RedPanda => [COAT, LIGHT, RUST, DARK, CREAM, TEAL, MINT, PINE],
+            Self::Dragon => [
+                0xff41c89b, 0xffa2f8bf, 0xff159480, 0xff16555d, 0xffffdd89, 0xffed583f, 0xffffba76,
+                0xffb53937,
+            ],
+            Self::Dog => [
+                0xffffb64d, 0xffffd587, 0xffc17534, 0xff8b472b, 0xffffdeac, 0xff3287e8, 0xff9edfff,
+                0xff234883,
+            ],
+            Self::Panda => [
+                0xfffffaf2, 0xffffffff, 0xffc9bfd2, 0xff49415b, 0xffe7dce3, 0xff60af52, 0xffccf793,
+                0xff397340,
+            ],
+            Self::Cat => [
+                0xffa79ae6, 0xffd2c5ff, 0xff7261ae, 0xff534977, 0xfff5dacb, 0xfffa5581, 0xffffabc0,
+                0xffb13967,
+            ],
+            Self::Rabbit => [
+                0xffffe4e9, 0xfffff8fa, 0xffec9eb7, 0xffab5f83, 0xffffc6c4, 0xffef8343, 0xffffd690,
+                0xffca4835,
+            ],
+        }
+    }
+}
+
 struct Canvas(Frame);
 impl Canvas {
     fn block(&mut self, x: i32, y: i32, w: i32, h: i32, color: u32) {
@@ -49,27 +102,224 @@ impl Canvas {
     fn dot(&mut self, x: i32, y: i32, r: i32, c: u32) {
         self.oval(x, y, r, r, c)
     }
-    fn face(&mut self, pose: Pose, dy: i32) {
-        let y = 22 + dy;
-        for side in [-1, 1] {
-            let x = 19 + side * 11;
-            self.dot(x, y - 10, 6, INK);
-            self.dot(x, y - 10, 5, MILK);
-            self.dot(x, y - 10, 4, CREAM);
-            self.dot(x, y - 9, 3, DARK);
+    fn ears(&mut self, y: i32, kind: Species) {
+        use Species::*;
+        for s in [-1, 1] {
+            let x = 19 + s * 11;
+            match kind {
+                RedPanda => {
+                    self.dot(x, y - 10, 6, INK);
+                    self.dot(x, y - 10, 5, MILK);
+                    self.dot(x, y - 10, 4, CREAM);
+                    self.dot(x, y - 9, 3, DARK)
+                }
+                Panda => {
+                    self.dot(x, y - 10, 6, INK);
+                    self.dot(x, y - 10, 5, DARK);
+                    self.dot(x, y - 10, 3, INK)
+                }
+                Dog => {
+                    self.oval(x + s * 2, y - 2, 6, 9, INK);
+                    self.oval(x + s * 2, y - 2, 5, 8, DARK)
+                }
+                Rabbit => {
+                    let x = x - 4 * s;
+                    self.oval(x, y - 13, 5, 7, INK);
+                    self.oval(x, y - 13, 4, 6, COAT);
+                    self.oval(x, y - 13, 2, 5, RUST)
+                }
+                Cat => {
+                    for i in 0..11 {
+                        let a = 1 + i / 2;
+                        let cx = x + s * (2 - i / 3);
+                        self.block(cx - a, y - 17 + i, 2 * a + 1, 1, INK);
+                        if i > 0 {
+                            self.block(
+                                cx - a + 1,
+                                y - 17 + i,
+                                2 * a - 1,
+                                1,
+                                if i > 3 { ROSE } else { COAT },
+                            )
+                        }
+                    }
+                }
+                Dragon => {
+                    for i in 0..11 {
+                        let a = 1 + i / 4;
+                        let cx = x + s * (2 - i / 2);
+                        self.block(cx - a, y - 18 + i, 2 * a + 1, 1, INK);
+                        if i > 0 {
+                            self.block(
+                                cx - a + 1,
+                                y - 18 + i,
+                                2 * a - 1,
+                                1,
+                                if i % 4 == 0 { 0xffe88d31 } else { 0xffffda63 },
+                            )
+                        }
+                    }
+                    self.oval(x + s * 3, y - 6, 5, 4, INK);
+                    self.oval(x + s * 3, y - 6, 4, 3, COAT);
+                    self.oval(x + s * 3, y - 6, 2, 2, RUST);
+                }
+            }
         }
+    }
+    fn crest(&mut self, y: i32, kind: Species) {
+        use Species::*;
+        match kind {
+            Dog => {
+                self.oval(19, y - 4, 3, 6, MILK);
+                for s in [-1, 1] {
+                    let x = 19 + s * 15;
+                    self.oval(x, y - 1, 4, 7, INK);
+                    self.oval(x, y - 1, 3, 6, DARK);
+                    self.oval(x, y - 3, 2, 3, RUST);
+                }
+            }
+            Dragon => {
+                for (a, b) in [(0, -8), (-3, -6), (3, -6)] {
+                    self.dot(19 + a, y + b, 1, 0xffffd660)
+                }
+                for i in 0..5 {
+                    self.block(17 + i / 2, y - 16 + i, 5 - 2 * (i / 2), 1, INK)
+                }
+                self.dot(19, y - 13, 3, INK);
+                self.dot(19, y - 13, 2, LIGHT);
+            }
+            Cat => {
+                for (a, b) in [(-4, 3), (0, 5), (4, 3)] {
+                    self.block(18 + a, y - 10, 2, b, RUST)
+                }
+            }
+            Rabbit => {
+                self.oval(19, y - 10, 4, 3, INK);
+                self.oval(19, y - 10, 3, 2, COAT);
+            }
+            _ => {}
+        }
+    }
+    fn other_tail(&mut self, species: Species, lift: i32) {
+        use Species::*;
+        match species {
+            Panda | Rabbit => {
+                let x = 32 + lift / 3;
+                self.dot(x, 39, 5, INK);
+                self.dot(x, 39, 4, if species == Rabbit { MILK } else { DARK });
+                self.dot(
+                    x - 1,
+                    37,
+                    1,
+                    if species == Rabbit { CREAM } else { 0xff746d82 },
+                );
+            }
+            Dragon => {
+                // Scalloped wing and a pointed, flame-tipped tail.
+                for i in 0..14 {
+                    let x = 29 + i;
+                    let y = 26 - i / 2 - lift / 2;
+                    let h = 14 - i / 3 - (i % 6 - 3i32).abs();
+                    self.block(x, y, 1, h, INK);
+                    if i != 0 && i != 13 {
+                        self.block(x, y + 2, 1, h - 3, if i % 6 == 0 { DARK } else { RUST })
+                    }
+                }
+                for (x, y, r) in [
+                    (28, 40, 5),
+                    (33, 41, 4),
+                    (37, 40, 4),
+                    (40, 37, 3),
+                    (41, 33 - lift / 2, 3),
+                ] {
+                    self.dot(x, y, r, INK)
+                }
+                for (x, y, r) in [
+                    (28, 40, 4),
+                    (33, 41, 3),
+                    (37, 40, 3),
+                    (40, 37, 2),
+                    (41, 33 - lift / 2, 2),
+                ] {
+                    self.dot(x, y, r, COAT)
+                }
+                let y = 30 - lift / 2;
+                self.dot(42, y, 4, INK);
+                self.dot(42, y, 3, 0xffff6634);
+                self.block(42, y - 6, 2, 5, 0xfffd6132);
+                self.dot(42, y + 1, 2, 0xffffd74c);
+            }
+            Dog | Cat => {
+                let x = if species == Dog { 39 + lift / 2 } else { 40 };
+                let points = [
+                    (28, 39),
+                    (32, 40),
+                    (36, 39),
+                    (39, 36),
+                    (40, 33),
+                    (x, 30 - lift / 2),
+                    (x - 1, 27 - lift / 2),
+                    (x - 3, 25 - lift / 2),
+                ];
+                for (x, y) in points {
+                    self.dot(x, y, 4, INK)
+                }
+                for (i, (x, y)) in points.into_iter().enumerate() {
+                    self.dot(
+                        x,
+                        y,
+                        3,
+                        if i >= 6 {
+                            MILK
+                        } else if i % 3 == 0 && species == Cat {
+                            RUST
+                        } else {
+                            COAT
+                        },
+                    )
+                }
+            }
+            RedPanda => {}
+        }
+    }
+    fn face(&mut self, pose: Pose, dy: i32, kind: Species) {
+        let y = 22 + dy;
+        self.ears(y, kind);
         self.oval(19, y, 16, 12, INK);
         self.oval(19, y, 15, 11, RUST);
         self.oval(19, y - 1, 14, 10, LIGHT);
         self.oval(19, y, 14, 10, COAT);
         self.block(4, y, 30, 4, COAT);
+        self.crest(y, kind);
         for side in [-1, 1] {
             let x = 19 + side * 7;
-            self.oval(x + side * 3, y + 4, 4, 4, CREAM);
-            self.oval(x + side * 3, y + 3, 4, 4, MILK);
-            self.oval(x + side, y + 1, 4, 4, RUST);
-            self.oval(x + side, y + 2, 3, 3, DARK);
-            self.oval(x - side, y - 4, 2, 1, MILK);
+            match kind {
+                Species::RedPanda => {
+                    self.oval(x + side * 3, y + 4, 4, 4, CREAM);
+                    self.oval(x + side * 3, y + 3, 4, 4, MILK);
+                    self.oval(x + side, y + 1, 4, 4, RUST);
+                    self.oval(x + side, y + 2, 3, 3, DARK);
+                    self.oval(x - side, y - 4, 2, 1, MILK);
+                }
+                Species::Panda => {
+                    self.oval(x + side, y + 1, 5, 5, DARK);
+                    self.oval(x, y, 3, 4, INK);
+                }
+                Species::Dog if side == -1 => {
+                    self.oval(x, y, 5, 5, RUST);
+                    self.oval(x, y - 4, 2, 1, MILK);
+                }
+                Species::Cat => {
+                    for j in [3, 6] {
+                        self.block(x + side * 7 - 2, y + j, 5, 1, INK);
+                    }
+                }
+                Species::Dragon => {
+                    self.oval(x + side * 4, y - 2, 2, 1, LIGHT);
+                    self.dot(x + side * 5, y + 1, 1, RUST);
+                }
+                _ => {}
+            }
             self.block(x + side * 4 - 1, y + 4, 3, 2, ROSE);
             match pose {
                 Pose::Nap(_) | Pose::Blink => self.block(x - 2, y + 2, 5, 1, INK),
@@ -101,6 +351,22 @@ impl Canvas {
             self.block(17, y + 7, 2, 1, INK);
             self.block(20, y + 7, 2, 1, INK);
         }
+        if kind == Species::Dragon {
+            self.oval(19, y + 4, 6, 3, CREAM);
+            for x in [16, 22] {
+                self.block(x, y + 3, 1, 2, DARK)
+            }
+        }
+        if kind == Species::Dog && !matches!(pose, Pose::Eat(..) | Pose::Nap(_)) {
+            self.oval(19, y + 8, 2, 2, INK);
+            self.oval(19, y + 8, 1, 1, ROSE)
+        }
+        if matches!(kind, Species::Cat | Species::Rabbit) {
+            self.block(18, y + 3, 3, 2, ROSE);
+        }
+        if !matches!(kind, Species::RedPanda | Species::Panda) {
+            return;
+        }
         // A two-leaf sprout.
         self.block(18, y - 15, 3, 5, INK);
         self.oval(16, y - 15, 4, 2, INK);
@@ -110,12 +376,16 @@ impl Canvas {
         self.block(22, y - 17, 3, 1, MINT);
         self.block(19, y - 14, 1, 3, PINE);
     }
-    fn tail(&mut self, pose: Pose) {
+    fn tail(&mut self, pose: Pose, kind: Species) {
         let lift = match pose {
             Pose::Picked => 3,
             Pose::Wag(i) | Pose::Trot(i, _) | Pose::Rub(i) => [0, 2, 4, 2, 0, -2][i as usize % 6],
             _ => 0,
         };
+        if kind != Species::RedPanda {
+            self.other_tail(kind, lift);
+            return;
+        }
         for (x, y) in [(28, 39), (33, 39), (37, 36), (40, 32), (40, 28), (40, 25)] {
             self.dot(x, y - lift, 6, INK)
         }
@@ -174,7 +444,7 @@ impl Canvas {
         self.dot(23, 34 + dy, 1, 0xffffc948);
     }
 }
-pub fn render(pose: Pose) -> Frame {
+pub fn render(pose: Pose, kind: Species) -> Frame {
     let mut c = Canvas([[0; SIDE]; SIDE]);
     let dy = match pose {
         Pose::Happy => -2,
@@ -191,9 +461,24 @@ pub fn render(pose: Pose) -> Frame {
         Pose::Nap(i) => 1 + (i % 2) as i32,
         _ => 0,
     };
-    c.tail(pose);
+    c.tail(pose, kind);
     c.body(pose, dy);
-    c.face(pose, if pose == Pose::Blink { 1 } else { dy });
+    c.face(pose, if pose == Pose::Blink { 1 } else { dy }, kind);
+    let palette = kind.palette();
+    for pixel in c.0.iter_mut().flatten() {
+        *pixel = match *pixel {
+            COAT => palette[0],
+            LIGHT => palette[1],
+            RUST => palette[2],
+            DARK => palette[3],
+            CREAM => palette[4],
+            TEAL => palette[5],
+            MINT => palette[6],
+            PINE => palette[7],
+            0xff965465 => palette[2],
+            x => x,
+        }
+    }
     if pose == Pose::Happy {
         for (i, row) in [
             "0110110", "1111111", "1111111", "0111110", "0011100", "0001000",
@@ -317,8 +602,12 @@ pub fn symbol(which: usize) -> Frame {
     }
     c.0
 }
+#[allow(dead_code)]
 pub fn scaled(pose: Pose, size: usize, output: &mut [u32]) {
-    let frame = render(pose);
+    scaled_pet(pose, size, output, Species::RedPanda)
+}
+pub fn scaled_pet(pose: Pose, size: usize, output: &mut [u32], kind: Species) {
+    let frame = render(pose, kind);
     for (y, row) in output.chunks_exact_mut(size).enumerate() {
         for (x, pixel) in row.iter_mut().enumerate() {
             *pixel = frame[(2 * y + 1) * SIDE / (2 * size)][(2 * x + 1) * SIDE / (2 * size)];
@@ -336,6 +625,39 @@ fn all_poses_have_clickable_faces_and_clear_corners() {
             }
             assert_eq!(pixels[n / 2 * n + n / 2] >> 24, 255);
             assert!(pixels.iter().all(|&c| c == 0 || c >> 24 == 255));
+        }
+    }
+}
+
+#[test]
+fn every_species_supports_every_motion() {
+    let mut unique = Vec::new();
+    for kind in Species::ALL {
+        let face = render(Pose::Idle, kind);
+        assert!(!unique.contains(&face));
+        unique.push(face);
+        for i in 0..18 {
+            for pose in [
+                Pose::Idle,
+                Pose::Picked,
+                Pose::Happy,
+                Pose::Blink,
+                Pose::Trot(i, false),
+                Pose::Trot(i, true),
+                Pose::Nap(i),
+                Pose::Eat(i, true),
+                Pose::Eat(i, false),
+                Pose::Rub(i),
+                Pose::Wag(i),
+                Pose::Bounce(i),
+                Pose::Fetch(i, true),
+                Pose::Fetch(i, false),
+                Pose::Hungry(i),
+            ] {
+                let f = render(pose, kind);
+                assert_ne!(f[24][24], 0);
+                assert_eq!(f[0][0], 0);
+            }
         }
     }
 }
