@@ -131,6 +131,13 @@ extern "system" {
     ) -> i32;
     pub fn GetWindowRect(h: Handle, r: *mut Rect) -> i32;
     pub fn GetForegroundWindow() -> Handle;
+    pub fn GetWindow(h: Handle, cmd: u32) -> Handle;
+    pub fn FindWindowExW(
+        parent: Handle,
+        after: Handle,
+        class: *const u16,
+        name: *const u16,
+    ) -> Handle;
     pub fn GetShellWindow() -> Handle;
     pub fn GetDesktopWindow() -> Handle;
     pub fn SetForegroundWindow(h: Handle) -> i32;

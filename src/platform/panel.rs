@@ -121,6 +121,24 @@ impl Paper {
         }
     }
     unsafe fn paint(&self, s: State) {
+        if s.game.is_some() {
+            self.rect(0, 0, WIDTH, 62, 18, INK);
+            self.rect(2, 2, WIDTH - 4, 56, 16, PAPER);
+            self.text(16, 4, 262, 16, GREEN, true, false, "Grab the red ball");
+            self.text(
+                16,
+                27,
+                265,
+                13,
+                INK,
+                false,
+                false,
+                "Swing your mouse and release to throw.",
+            );
+            self.rect(288, 12, 34, 34, 17, 0xeee7dc);
+            self.text(288, 12, 34, 22, INK, false, true, "×");
+            return;
+        }
         self.rect(0, 0, WIDTH, HEIGHT, 21, INK);
         self.rect(2, 2, WIDTH - 4, HEIGHT - 6, 19, PAPER);
         self.text(
@@ -218,71 +236,6 @@ impl Paper {
             s.note
         };
         self.text(20, 45, 300, 14, 0x66556a, false, false, hint);
-        if let Some(f) = s.game {
-            self.text(
-                19,
-                79,
-                298,
-                17,
-                INK,
-                true,
-                true,
-                &format!(
-                    "Fetch    ·    {} / 3 throws    ·    {} caught",
-                    f.throws, f.hits
-                ),
-            );
-            self.text(
-                14,
-                109,
-                308,
-                14,
-                INK,
-                false,
-                true,
-                if f.throws == 3 && f.cooldown == 0 {
-                    "Round complete!"
-                } else if f.cooldown > 0 {
-                    if (f.marker() - f.goal()).abs() <= 15 {
-                        "Great timing!"
-                    } else {
-                        "Aim for the green next time."
-                    }
-                } else {
-                    "Tap Throw when the ball is in the green."
-                },
-            );
-            self.rect(20, 153, 296, 22, 11, 0xe9e1d9);
-            self.rect(34 + (f.goal() - 15) * 268 / 100, 153, 80, 22, 11, 0x58c89f);
-            self.icon(34 + f.marker() * 268 / 100, 164, 2);
-            self.rect(18, 204, 87, 55, 14, 0xeee7dc);
-            self.text(18, 217, 87, 16, INK, true, true, "Back");
-            self.rect(
-                113,
-                204,
-                205,
-                55,
-                14,
-                if f.cooldown > 0 { 0x677577 } else { GREEN },
-            );
-            self.text(
-                113,
-                217,
-                205,
-                17,
-                0xffffff,
-                true,
-                true,
-                if f.cooldown > 0 {
-                    "Fetching…"
-                } else if f.throws == 3 {
-                    "Play again"
-                } else {
-                    "Throw!"
-                },
-            );
-            return;
-        }
         let c = s.care;
         for (i, (label, num, color)) in [
             ("Fullness", c.full, 0xf18b36),
@@ -318,9 +271,12 @@ impl Paper {
         }
     }
 }
-pub fn hit(x: i32, y: i32, game: bool) -> u32 {
+pub fn hit(x: i32, y: i32) -> u32 {
     if (284..327).contains(&x) && (8..50).contains(&y) {
         return 20;
+    }
+    if state().game.is_some() {
+        return 0;
     }
     if (148..278).contains(&x) && (10..50).contains(&y) {
         return 25;
@@ -335,14 +291,7 @@ pub fn hit(x: i32, y: i32, game: bool) -> u32 {
         }
         return 0;
     }
-    if game && (204..259).contains(&y) {
-        return match x {
-            18..=104 => 21,
-            113..=317 => 22,
-            _ => 0,
-        };
-    }
-    if !game && (197..265).contains(&y) && (16..320).contains(&x) && (x - 16) % 78 < 70 {
+    if (197..265).contains(&y) && (16..320).contains(&x) && (x - 16) % 78 < 70 {
         return 10 + ((x - 16) / 78) as u32;
     }
     0
@@ -354,7 +303,7 @@ pub unsafe fn paint(h: Handle) {
     }
     let dpi = GetDpiForWindow(h);
     let w = scale(WIDTH, dpi);
-    let height = scale(HEIGHT, dpi);
+    let height = scale(if s.game.is_some() { 62 } else { HEIGHT }, dpi);
     let p = pos(h);
     let r = monitor(center(p, s.side)).work;
     let x = (p.x + s.side / 2 - w / 2).clamp(r.left, (r.right - w).max(r.left));
@@ -395,10 +344,10 @@ pub unsafe fn paint(h: Handle) {
     }
     #[cfg(test)]
     if let Ok(folder) = std::env::var("TAMAGACHI_PREVIEW") {
-        let name = if s.picker {
+        let name = if s.game.is_some() {
+            "fetch"
+        } else if s.picker {
             "pets"
-        } else if s.game.is_some() {
-            "game"
         } else {
             "care"
         };
@@ -428,10 +377,11 @@ pub unsafe extern "system" fn proc(h: Handle, msg: u32, wp: usize, lp: isize) ->
             let dpi = GetDpiForWindow(s.owner).max(96) as i32;
             let x = (lp as i16 as i32) * 96 / dpi;
             let y = ((lp >> 16) as i16 as i32) * 96 / dpi;
-            command(s.owner, hit(x, y, s.game.is_some()));
+            command(s.owner, hit(x, y));
             0
         }
         0x10 | RIGHT_UP => {
+            fetch::stop();
             close();
             0
         }
@@ -470,7 +420,6 @@ pub unsafe fn create(owner: Handle) -> Handle {
     )
 }
 pub unsafe fn open(h: Handle) {
-    KillTimer(h, WELCOME);
     if state().panel == 0 {
         let panel = create(h);
         if panel == 0 {
@@ -482,6 +431,7 @@ pub unsafe fn open(h: Handle) {
         s.panel_open = true;
         s.care.advance(now())
     });
+    layer(h);
     paint(h);
     ShowWindow(state().panel, SW_SHOWNOACTIVATE);
     SetTimer(h, REFRESH, 30000, 0);
@@ -491,24 +441,21 @@ pub unsafe fn close() {
     if !s.panel_open {
         return;
     }
-    KillTimer(s.owner, PLAY);
-    KillTimer(s.owner, WELCOME);
     KillTimer(s.owner, REFRESH);
     ShowWindow(s.panel, 0);
     edit(|s| {
         s.picker = false;
         s.panel_open = false;
-        s.game = None;
         s.note = ""
     });
+    layer(s.owner);
 }
 #[test]
 fn controls() {
-    assert_eq!(hit(50, 214, false), 10);
-    assert_eq!(hit(132, 224, false), 11);
-    assert_eq!(hit(209, 220, false), 12);
-    assert_eq!(hit(287, 232, false), 13);
-    assert_eq!(hit(204, 240, true), 22);
-    assert_eq!(hit(306, 24, true), 20);
-    assert_eq!(hit(89, 240, false), 0)
+    assert_eq!(hit(50, 214), 10);
+    assert_eq!(hit(132, 224), 11);
+    assert_eq!(hit(209, 220), 12);
+    assert_eq!(hit(287, 232), 13);
+    assert_eq!(hit(306, 24), 20);
+    assert_eq!(hit(89, 240), 0)
 }

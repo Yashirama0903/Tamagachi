@@ -21,7 +21,7 @@ pub enum Pose {
     Picked,
     Happy,
     Eat(u8, bool), // frame, treat
-    Fetch(u8, bool),
+    Ball,
     Nap(u8),
     Rub(u8),
     Trot(u8, bool),
@@ -422,10 +422,7 @@ impl Canvas {
             self.oval(x, 42 + dy, 4, 3, INK);
             self.oval(x, 42 + dy, 3, 2, DARK);
             self.block(x - 1, 41 + dy, 2, 1, 0xff965465);
-            let arm = if matches!(
-                pose,
-                Pose::Happy | Pose::Picked | Pose::Bounce(_) | Pose::Fetch(_, true)
-            ) {
+            let arm = if matches!(pose, Pose::Happy | Pose::Picked | Pose::Bounce(_)) {
                 12
             } else {
                 8
@@ -446,11 +443,22 @@ impl Canvas {
 }
 pub fn render(pose: Pose, kind: Species) -> Frame {
     let mut c = Canvas([[0; SIDE]; SIDE]);
+    if pose == Pose::Ball {
+        c.dot(24, 24, 23, INK);
+        c.dot(24, 24, 20, 0xffc42a54);
+        c.dot(22, 21, 17, 0xfffe5068);
+        for y in 21..28 {
+            c.block(4, y, 41, 1, MILK);
+        }
+        c.oval(17, 12, 6, 3, MILK);
+        c.dot(33, 34, 3, 0xfff69285);
+        return c.0;
+    }
     let dy = match pose {
         Pose::Happy => -2,
         Pose::Picked => -1,
         Pose::Trot(i, _) => [0, -1, -2, -1][i as usize % 4],
-        Pose::Bounce(i) | Pose::Fetch(i, _) => [0, 1, 0, -1, -2, -2, -1, 0, 1, 0][i as usize % 10],
+        Pose::Bounce(i) => [0, 1, 0, -1, -2, -2, -1, 0, 1, 0][i as usize % 10],
         Pose::Eat(i, _) | Pose::Rub(i) => {
             if i % 2 == 0 {
                 0
@@ -505,19 +513,6 @@ pub fn render(pose: Pose, kind: Species) -> Frame {
             if i > 3 {
                 c.block(11, y - 4, 2, 2, LIGHT);
                 c.block(25, y - 6, 2, 2, MILK)
-            }
-        }
-        Pose::Fetch(i, hit) => {
-            let t = i.min(9) as i32;
-            let x = if hit { 41 - 22 * t / 9 } else { 39 - t * 3 };
-            let y = if hit {
-                33 - (9 - t) * t
-            } else {
-                18 - ((9 - t) * t) / 2
-            };
-            c.ball(x, y);
-            if hit && i > 6 {
-                c.spark(36, 10)
             }
         }
         Pose::Rub(i) => {
@@ -617,7 +612,7 @@ pub fn scaled_pet(pose: Pose, size: usize, output: &mut [u32], kind: Species) {
 #[test]
 fn all_poses_have_clickable_faces_and_clear_corners() {
     for pose in [Pose::Idle, Pose::Happy, Pose::Blink, Pose::Picked] {
-        for n in [16, 96, 144, 192, 240, 384] {
+        for n in [16, 64, 96, 144, 240, 384] {
             let mut pixels = vec![0; n * n];
             scaled(pose, n, &mut pixels);
             for i in [0, n - 1, n * n - 1, n * (n - 1)] {
@@ -650,8 +645,7 @@ fn every_species_supports_every_motion() {
                 Pose::Rub(i),
                 Pose::Wag(i),
                 Pose::Bounce(i),
-                Pose::Fetch(i, true),
-                Pose::Fetch(i, false),
+                Pose::Ball,
                 Pose::Hungry(i),
             ] {
                 let f = render(pose, kind);

@@ -1,10 +1,11 @@
 //! One UI thread owns the window. State is copied across callbacks so a nested
 //! Win32 message never holds a mutable borrow through a call into user32.
 mod drawing;
+mod fetch;
 mod panel;
-use crate::care::{now, Action, Care, Fetch};
+use crate::care::{now, Action, Care};
 const PLAY: usize = 4;
-const WELCOME: usize = 6;
+const END_FETCH: usize = 6;
 const REFRESH: usize = 5;
 mod ffi;
 use crate::sprite::{Pose, Species};
@@ -15,7 +16,7 @@ use std::{
     ptr::null,
 };
 
-const CLASS: &str = "Tamagachi.Pip.Overlay.v2";
+const CLASS: &str = "Tamagachi.Pip.Overlay.v3";
 const NAME: &str = "Tamagachi";
 const TRAY: u32 = 0x8001;
 const REVEAL: u32 = 0x8002;
@@ -32,7 +33,7 @@ const WS_EX_TOPMOST: u32 = 8;
 const WS_EX_TOOLWINDOW: u32 = 0x80;
 const WS_EX_NOACTIVATE: u32 = 0x08000000;
 const MOVE_ONLY: u32 = 0x0001 | 0x0004 | 0x0010;
-const SIZES: [i32; 3] = [96, 144, 192];
+const SIZES: [i32; 3] = [64, 96, 144];
 
 #[derive(Clone, Copy, Default)]
 struct Grab {
@@ -50,7 +51,10 @@ struct State {
     sessions: [Option<Care>; 6],
     care: Care,
     save_error: bool,
-    game: Option<Fetch>,
+    game: Option<fetch::Game>,
+    ball: Handle,
+    on_top: bool,
+    rest_until: Option<std::time::Instant>,
     note: &'static str,
     cycle: u32,
     stay: bool,
@@ -123,6 +127,35 @@ fn center(p: Point, side: i32) -> Point {
         y: p.y + side / 2,
     }
 }
+// Keep the ordinary popup immediately above the desktop icon host. No
+// reparenting Explorer windows or changing other applications' settings.
+unsafe fn layer(h: Handle) {
+    let s = state();
+    let flags = 0x13; // no move, no resize, no activation
+    if s.on_top || s.panel_open || s.game.is_some() || s.grab.is_some() {
+        SetWindowPos(h, -1, 0, 0, 0, 0, flags);
+        return;
+    }
+    SetWindowPos(h, 1, 0, 0, 0, 0, flags); // HWND_BOTTOM also clears topmost
+    let class = wide("SHELLDLL_DefView");
+    let mut host = GetShellWindow();
+    if host == 0 || FindWindowExW(host, 0, class.as_ptr(), null()) == 0 {
+        let worker = wide("WorkerW");
+        host = 0;
+        for _ in 0..64 {
+            host = FindWindowExW(0, host, worker.as_ptr(), null());
+            if host == 0 || FindWindowExW(host, 0, class.as_ptr(), null()) != 0 {
+                break;
+            }
+        }
+    }
+    if host != 0 {
+        let above = GetWindow(host, 3); // GW_HWNDPREV
+        if above != h {
+            SetWindowPos(h, above, 0, 0, 0, 0, flags);
+        }
+    }
+}
 unsafe fn fullscreen(h: Handle) -> bool {
     let fg = GetForegroundWindow();
     if fg == 0 || fg == h || fg == GetDesktopWindow() || fg == GetShellWindow() {
@@ -138,7 +171,7 @@ unsafe fn fullscreen(h: Handle) -> bool {
 unsafe fn arm(h: Handle) {
     KillTimer(h, ANIMATE);
     let s = state();
-    if s.paused || s.hidden || s.grab.is_some() {
+    if s.paused || s.hidden || s.grab.is_some() || s.game.is_some() {
         return;
     }
     let delay = match s.pose {
@@ -156,7 +189,6 @@ unsafe fn arm(h: Handle) {
         }
         Pose::Bounce(_) => 86,
         Pose::Hungry(_) => 320,
-        Pose::Fetch(..) => 93,
         Pose::Rub(_) => 141,
         _ => [1800, 1420, 1200, 2400, 1650, 1320][s.kind as usize],
     };
@@ -200,6 +232,7 @@ unsafe fn reposition(h: Handle, reset: bool, dpi: u32) {
     panel::paint(h);
 }
 unsafe fn grab(h: Handle, p: Point) {
+    fetch::stop();
     let here = pos(h);
     let offset = Point {
         x: p.x - here.x,
@@ -212,6 +245,7 @@ unsafe fn grab(h: Handle, p: Point) {
             moved: false,
         })
     });
+    layer(h);
     if !state().paused {
         pose(h, Pose::Picked)
     }
@@ -221,7 +255,7 @@ unsafe fn grab(h: Handle, p: Point) {
 }
 unsafe fn drag_to(h: Handle, p: Point) {
     let Some(mut g) = state().grab else { return };
-    if !g.moved && (p.x - g.start.x).abs() < 4 && (p.y - g.start.y).abs() < 4 {
+    if !g.moved && (p.x - g.start.x).abs() < 3 && (p.y - g.start.y).abs() < 3 {
         return;
     }
     if !g.moved {
@@ -240,7 +274,12 @@ unsafe fn drag_to(h: Handle, p: Point) {
 unsafe fn drop_pet(h: Handle) {
     KillTimer(h, DRAG);
     let Some(g) = state().grab else { return };
-    edit(|s| s.grab = None);
+    edit(|s| {
+        s.grab = None;
+        if g.moved {
+            s.rest_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(6));
+        }
+    });
     let p = pos(h);
     let side = state().side;
     let at = clamp(p, monitor(center(p, side)).work, side);
@@ -253,6 +292,7 @@ unsafe fn drop_pet(h: Handle) {
             Pose::Happy
         },
     );
+    layer(h);
     if !g.moved {
         if state().panel_open {
             panel::close()
@@ -365,45 +405,18 @@ unsafe fn act(h: Handle, action: Action) {
             Action::Treat => Pose::Eat(0, true),
             Action::Rest => Pose::Nap(0),
             Action::Rub => Pose::Rub(0),
-            Action::Throw(hit) => Pose::Fetch(0, hit),
+            Action::Fetch => Pose::Happy,
         }
     };
     pose(h, p);
     panel::paint(h);
-}
-unsafe fn play(h: Handle) {
-    if state().hidden {
-        show(h, true)
-    }
-    panel::open(h);
-    edit(|s| {
-        s.picker = false;
-        s.game = Some(Fetch::default());
-        s.note = "Ready? Three throws!";
-    });
-    panel::paint(h);
-    SetTimer(h, PLAY, 40, 0);
-}
-unsafe fn toss(h: Handle) {
-    let Some(mut f) = state().game else { return };
-    if f.cooldown > 0 {
-        return;
-    }
-    if f.throws >= 3 {
-        play(h);
-        return;
-    }
-    if let Some(hit) = f.toss() {
-        edit(|s| s.game = Some(f));
-        act(h, Action::Throw(hit));
-    }
 }
 unsafe fn rub(h: Handle, lp: isize) {
     let s = state();
     if s.picker
         || s.grab.is_some()
         || s.game.is_some()
-        || matches!(s.pose, Pose::Eat(..) | Pose::Fetch(..) | Pose::Rub(..))
+        || matches!(s.pose, Pose::Eat(..) | Pose::Rub(..))
     {
         return;
     }
@@ -439,23 +452,28 @@ unsafe fn animate(h: Handle) {
         Pose::Eat(i, t) if i < 7 => Pose::Eat(i + 1, t),
         Pose::Eat(..) => Pose::Happy,
         Pose::Rub(i) if i < 6 => Pose::Rub(i + 1),
-        Pose::Fetch(i, t) if i < 9 => Pose::Fetch(i + 1, t),
-        Pose::Fetch(_, true) => Pose::Happy,
         Pose::Nap(i) if i < 7 => Pose::Nap(i + 1),
         Pose::Wag(i) if i < 7 => Pose::Wag(i + 1),
         Pose::Hungry(i) if i < 4 => Pose::Hungry(i + 1),
         Pose::Bounce(i) if i < 9 => Pose::Bounce(i + 1),
-        Pose::Trot(i, right) if i < 17 && !s.panel_open && !s.stay => {
+        Pose::Trot(i, right) if i < 54 && !s.panel_open && !s.stay => {
             let at = pos(h);
             let r = monitor(center(at, s.side)).work;
             let pt = cursor();
-            if (pt.x - at.x).abs() < s.side + 30 && (pt.y - at.y).abs() < s.side + 30 {
+            let mid = center(at, s.side);
+            if (pt.x - mid.x).abs() < s.side / 2 + 24 && (pt.y - mid.y).abs() < s.side / 2 + 24 {
                 Pose::Idle
             } else {
-                let x = at.x + (if right { 1 } else { -1 }) * (s.side / 22).max(2);
+                let stride = scale(8, GetDpiForWindow(h));
+                let x = at.x + if right { stride } else { -stride };
                 let p = clamp(Point { x, y: at.y }, r, s.side);
-                SetWindowPos(h, 0, p.x, p.y, 0, 0, MOVE_ONLY);
-                Pose::Trot(i + 1, right)
+                let turn = p.x != x;
+                if turn {
+                    edit(|s| s.forward = !right);
+                }
+                let gait = Pose::Trot(i + 1, right ^ turn);
+                draw(h, p, s.side, gait);
+                gait
             }
         }
         Pose::Idle => {
@@ -474,16 +492,12 @@ unsafe fn animate(h: Handle) {
                 Pose::Nap(0)
             } else {
                 match step {
-                    1 | 5 if !s.stay && !s.panel_open => {
-                        let at = pos(h);
-                        let r = monitor(center(at, s.side)).work;
-                        let right =
-                            at.x - s.side < r.left || (at.x + s.side * 2 < r.right && s.forward);
-                        edit(|s| {
-                            s.forward = !(right && at.x + s.side * 3 >= r.right)
-                                && (right || at.x - s.side * 2 < r.left)
-                        });
-                        Pose::Trot(0, right)
+                    0 | 3 | 5 | 8
+                        if !s.stay
+                            && !s.panel_open
+                            && s.rest_until.is_none_or(|t| std::time::Instant::now() >= t) =>
+                    {
+                        Pose::Trot(0, s.forward)
                     }
                     2 | 7 => Pose::Bounce(0),
                     3 | 6 => Pose::Blink,
@@ -505,7 +519,7 @@ unsafe fn notify(h: Handle, action: u32) -> bool {
     n.icon = state().icon;
     n.callback = TRAY;
     let tip = wide(&format!(
-        "Tamagachi | {} the {} | Right-click for options",
+        "Tamagachi | {} the {} | Click for food and fetch",
         state().kind.name(),
         state().kind.label()
     ));
@@ -535,6 +549,7 @@ unsafe fn show(h: Handle, visible: bool) {
     if !visible && !state().tray {
         return;
     }
+    fetch::stop();
     drop_pet(h);
     if !visible {
         panel::close()
@@ -546,9 +561,13 @@ unsafe fn show(h: Handle, visible: bool) {
     } else {
         ShowWindow(h, 0);
     }
+    layer(h);
     pose(h, Pose::Idle)
 }
 unsafe fn command(h: Handle, id: u32) {
+    if id != 0 {
+        fetch::stop();
+    }
     match id {
         25 => {
             if state().hidden {
@@ -578,7 +597,31 @@ unsafe fn command(h: Handle, id: u32) {
                 },
             )
         }
-        12 => play(h),
+        12 => fetch::start(h),
+        15 => {
+            edit(|s| s.on_top = !s.on_top);
+            layer(h);
+        }
+        16 => {
+            panel::close();
+            show(h, true);
+            let s = state();
+            let p = cursor();
+            let at = clamp(
+                Point {
+                    x: p.x - s.side / 2,
+                    y: p.y - s.side / 2,
+                },
+                monitor(p).work,
+                s.side,
+            );
+            SetWindowPos(h, 0, at.x, at.y, 0, 0, MOVE_ONLY);
+            edit(|s| {
+                s.rest_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(6))
+            });
+            layer(h);
+        }
+        17 => {}
         14 => edit(|s| s.stay = !s.stay),
         20 => panel::close(),
         21 => {
@@ -590,7 +633,6 @@ unsafe fn command(h: Handle, id: u32) {
             });
             panel::paint(h);
         }
-        22 => toss(h),
         23 => {
             connect(h);
             let body = if state().tray {
@@ -640,12 +682,18 @@ unsafe fn menu(h: Handle) {
     let item = |id, flags, label: &str| {
         AppendMenuW(popup, flags, id, wide(label).as_ptr());
     };
+    if s.game.is_some() {
+        item(17, 0, "End fetch");
+    }
     item(24, 0, "&Care and stats");
     item(10, 0, "Feed a &meal");
     item(11, 0, "Give a &treat");
-    item(12, 0, "Play &fetch");
+    item(12, 0, "Play &fetch  ·  drag the ball");
     item(13, 0, "Take a &nap");
     item(25, 0, "Choose &pet…");
+    item(0, 0x800, "");
+    item(16, 0, "Move pet here");
+    item(15, if s.on_top { 8 } else { 0 }, "Keep above apps");
     item(14, if s.stay { 8 } else { 0 }, "Stay in place");
     item(23, 0, "Check tray icon");
     item(0, 0x800, "");
@@ -657,7 +705,7 @@ unsafe fn menu(h: Handle) {
     item(2, if s.paused { 8 } else { 0 }, "&Pause motion");
     item(3, 0, "&Reset position");
     item(0, 0x800, "");
-    for (i, label) in ["S&mall", "&Regular", "&Large"].iter().enumerate() {
+    for (i, label) in ["S&mall", "&Medium", "&Large"].iter().enumerate() {
         item(i + 4, if i == s.size { 8 } else { 0 }, label)
     }
     item(0, 0x800, "");
@@ -668,7 +716,10 @@ unsafe fn menu(h: Handle) {
     let choice = TrackPopupMenu(popup, 0x100 | 2, p.x, p.y, 0, h, null());
     DestroyMenu(popup);
     PostMessageW(h, 0, 0, 0);
-    command(h, choice)
+    command(h, choice);
+    if state().ready {
+        layer(h);
+    }
 }
 unsafe extern "system" fn window(h: Handle, msg: u32, wp: usize, lp: isize) -> isize {
     let s = state();
@@ -677,6 +728,7 @@ unsafe extern "system" fn window(h: Handle, msg: u32, wp: usize, lp: isize) -> i
     }
     match msg {
         0x21 => return 3, // WM_MOUSEACTIVATE -> MA_NOACTIVATE
+        0x200 if s.grab.is_some() => drag_to(h, cursor()),
         0x200 => rub(h, lp),
         DOWN => grab(h, cursor()),
         UP => {
@@ -684,25 +736,16 @@ unsafe extern "system" fn window(h: Handle, msg: u32, wp: usize, lp: isize) -> i
             drop_pet(h)
         }
         RIGHT_UP => menu(h),
-        REVEAL => command(h, 3),
+        REVEAL => {
+            command(h, 3);
+            command(h, 24);
+        }
         TRAY => match lp as u32 {
-            UP => command(h, 1),
-            RIGHT_UP | 0x7b => menu(h),
+            UP | RIGHT_UP | 0x7b => menu(h),
             _ => {}
         },
         WM_TIMER => match wp {
-            WELCOME => {
-                KillTimer(h, WELCOME);
-                if s.panel_open && !s.picker && s.game.is_none() && s.note.is_empty() {
-                    let mut r = Rect::default();
-                    let p = cursor();
-                    if GetWindowRect(s.panel, &mut r) != 0
-                        && (p.x < r.left || p.x >= r.right || p.y < r.top || p.y >= r.bottom)
-                    {
-                        panel::close()
-                    }
-                }
-            }
+            END_FETCH => fetch::stop(),
             DRAG => {
                 let primary = if GetSystemMetrics(23) != 0 { 2 } else { 1 };
                 let mut p = Point::default();
@@ -715,25 +758,18 @@ unsafe extern "system" fn window(h: Handle, msg: u32, wp: usize, lp: isize) -> i
                     }
                 }
             }
-            PLAY if s.panel_open && s.game.is_some() => {
-                let mut f = s.game.unwrap();
-                f.tick();
-                edit(|s| s.game = Some(f));
-                if f.throws >= 3 && f.cooldown == 0 {
-                    KillTimer(h, PLAY);
-                }
-                panel::paint(h)
-            }
+            PLAY if s.game.is_some() => fetch::tick(h),
             REFRESH if s.panel_open => {
                 edit(|s| s.care.advance(now()));
                 panel::paint(h)
             }
-            ANIMATE if !s.paused && !s.hidden && s.grab.is_none() => animate(h),
+            ANIMATE if s.game.is_none() && !s.paused && !s.hidden && s.grab.is_none() => animate(h),
             RECONNECT => connect(h),
             _ => {}
         },
         0x1f => drop_pet(h), // WM_CANCELMODE
         0x2e0 => {
+            fetch::stop();
             // WM_DPICHANGED
             let r = *(lp as *const Rect);
             let side = scale(SIZES[s.size], (wp & 0xffff) as u32);
@@ -755,7 +791,11 @@ unsafe extern "system" fn window(h: Handle, msg: u32, wp: usize, lp: isize) -> i
             };
             draw(h, at, side, s.pose);
         }
-        0x7e | 0x1a => reposition(h, false, GetDpiForWindow(h)),
+        0x7e | 0x1a => {
+            fetch::stop();
+            reposition(h, false, GetDpiForWindow(h));
+            layer(h);
+        }
         0x10 => {
             DestroyWindow(h);
         }
@@ -769,7 +809,10 @@ unsafe extern "system" fn window(h: Handle, msg: u32, wp: usize, lp: isize) -> i
             DestroyIcon(s.class_icon);
             PostQuitMessage(0);
         }
-        _ if msg == s.restore_msg && msg != 0 => connect(h),
+        _ if msg == s.restore_msg && msg != 0 => {
+            connect(h);
+            layer(h);
+        }
         _ => return DefWindowProcW(h, msg, wp, lp),
     }
     0
@@ -810,7 +853,7 @@ unsafe fn open() -> Result<Handle, &'static str> {
         side,
     );
     let h = CreateWindowExW(
-        WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+        WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
         name.as_ptr(),
         wide(NAME).as_ptr(),
         0x80000000,
@@ -851,20 +894,19 @@ unsafe fn open() -> Result<Handle, &'static str> {
     edit(|s| s.ready = true);
     connect(h);
     ShowWindow(h, SW_SHOWNOACTIVATE);
+    layer(h);
     arm(h);
     if !cfg!(test) {
         if !save_error {
             store_care();
         }
-        panel::open(h);
-        SetTimer(h, WELCOME, 14000, 0);
     }
     Ok(h)
 }
 pub fn run() {
     unsafe {
         SetProcessDpiAwarenessContext(-4);
-        let lock = CreateMutexW(null(), 0, wide(r"Local\Tamagachi.Pip.v2").as_ptr());
+        let lock = CreateMutexW(null(), 0, wide(r"Local\Tamagachi.Pip.v3").as_ptr());
         if lock != 0 && GetLastError() == 183 {
             let existing = FindWindowW(wide(CLASS).as_ptr(), null());
             if existing != 0 {

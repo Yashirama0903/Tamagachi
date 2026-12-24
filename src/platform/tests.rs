@@ -36,7 +36,10 @@ fn live_overlay() {
         let before = GetForegroundWindow();
         let h = open().unwrap();
         let styles = GetWindowLongW(h, -20) as u32;
-        assert_eq!(styles & 0x08080088, 0x08080088);
+        assert_eq!(styles & 0x08080088, 0x08080080);
+        assert_eq!(SIZES, [64, 96, 144]);
+        command(h, 15);
+        assert_ne!(GetWindowLongW(h, -20) & 8, 0);
         assert_ne!(GetForegroundWindow(), h);
         println!(
             "Focus unchanged at startup: {}",
@@ -112,24 +115,15 @@ fn live_overlay() {
         assert_eq!(state().pose, Pose::Eat(0, true));
         click(211, 220);
         assert!(state().game.is_some());
-        for t in [20, 29, 13] {
-            edit(|s| s.game.as_mut().unwrap().step = t);
-            click(210, 225);
-            for _ in 0..10 {
-                animate(h)
-            }
-            edit(|s| {
-                for _ in 0..26 {
-                    s.game.as_mut().unwrap().tick()
-                }
-            });
-        }
-        assert_eq!(state().game.unwrap().hits, 3);
-        assert_eq!(state().care.energy, 67);
-        click(52, 220);
+        assert_ne!(state().ball, 0);
+        fetch::simulate(h);
+        assert_eq!(state().care.energy, 77);
+        assert!(!state().panel_open);
+        command(h, 24);
+        assert!(state().game.is_none());
         click(282, 220);
         assert_eq!(state().pose, Pose::Nap(0));
-        assert_eq!(state().care.energy, 95);
+        assert_eq!(state().care.energy, 100);
         let pip = state().care;
         click(214, 30);
         assert!(state().picker);
@@ -182,6 +176,21 @@ fn live_overlay() {
         command(h, 5);
         command(h, 3);
         assert_eq!(pos(h), p);
+        edit(|s| {
+            s.rest_until = None;
+            s.forward = false;
+        });
+        if state().paused {
+            command(h, 2);
+        }
+        let start = pos(h);
+        pose(h, Pose::Trot(0, false));
+        animate(h);
+        if (cursor().x - center(start, state().side).x).abs() > state().side {
+            assert!(pos(h).x < start.x);
+        }
+        command(h, 15);
+        assert_eq!(GetWindowLongW(h, -20) & 8, 0);
         command(h, 7);
         assert_eq!(IsWindow(h), 0);
     }
@@ -195,9 +204,9 @@ fn desktop_tray() {
         let h = open().unwrap();
         let registered = state().tray;
         if registered {
-            window(h, TRAY, 1, UP as isize);
+            command(h, 1);
             assert_eq!(IsWindowVisible(h), 0);
-            window(h, TRAY, 1, UP as isize);
+            command(h, 1);
             assert_ne!(IsWindowVisible(h), 0);
         }
         command(h, 7);
