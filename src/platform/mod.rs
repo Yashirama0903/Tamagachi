@@ -1,6 +1,10 @@
 //! One UI thread owns the window. State is copied across callbacks so a nested
 //! Win32 message never holds a mutable borrow through a call into user32.
 mod drawing;
+mod panel;
+use crate::care::{now, Action, Care, Fetch};
+const PLAY: usize = 4;
+const REFRESH: usize = 5;
 mod ffi;
 use crate::sprite::Pose;
 use ffi::*;
@@ -10,7 +14,7 @@ use std::{
     ptr::null,
 };
 
-const CLASS: &str = "Tamagachi.Pip.Overlay.v1";
+const CLASS: &str = "Tamagachi.Pip.Overlay.v2";
 const NAME: &str = "Tamagachi";
 const TRAY: u32 = 0x8001;
 const REVEAL: u32 = 0x8002;
@@ -37,6 +41,19 @@ struct Grab {
 }
 #[derive(Clone, Copy, Default)]
 struct State {
+    owner: Handle,
+    panel: Handle,
+    panel_open: bool,
+    care: Care,
+    save_error: bool,
+    game: Option<Fetch>,
+    note: &'static str,
+    cycle: u32,
+    stay: bool,
+    forward: bool,
+    stroke: Option<(Point, std::time::Instant)>,
+    distance: i32,
+    last_rub: Option<std::time::Instant>,
     ready: bool,
     hidden: bool,
     paused: bool,
@@ -122,7 +139,15 @@ unsafe fn arm(h: Handle) {
     let delay = match s.pose {
         Pose::Blink => 145,
         Pose::Happy => 850,
-        _ => 4200,
+        Pose::Eat(..) => 170,
+        Pose::Nap(_) => 420,
+        Pose::Trot(..) => 60,
+        Pose::Wag(_) => 132,
+        Pose::Bounce(_) => 86,
+        Pose::Hungry(_) => 320,
+        Pose::Fetch(..) => 93,
+        Pose::Rub(_) => 141,
+        _ => 1800,
     };
     SetTimer(h, ANIMATE, delay, 0);
 }
@@ -161,6 +186,7 @@ unsafe fn reposition(h: Handle, reset: bool, dpi: u32) {
         }
     };
     draw(h, clamp(p, r, side), side, s.pose);
+    panel::paint(h);
 }
 unsafe fn grab(h: Handle, p: Point) {
     let here = pos(h);
@@ -187,6 +213,9 @@ unsafe fn drag_to(h: Handle, p: Point) {
     if !g.moved && (p.x - g.start.x).abs() < 4 && (p.y - g.start.y).abs() < 4 {
         return;
     }
+    if !g.moved {
+        panel::close()
+    }
     g.moved = true;
     edit(|s| s.grab = Some(g));
     let at = Point {
@@ -212,8 +241,189 @@ unsafe fn drop_pet(h: Handle) {
         } else {
             Pose::Happy
         },
-    )
+    );
+    if !g.moved {
+        if state().panel_open {
+            panel::close()
+        } else {
+            edit(|s| s.note = "");
+            panel::open(h);
+        }
+    }
 }
+fn read_care(slot: u8) -> (Care, bool) {
+    if cfg!(test) {
+        return (Care::default(), false);
+    }
+    let result = crate::save::path()
+        .ok_or(())
+        .and_then(|p| crate::save::access(&p, slot, None));
+    let failed = result.is_err();
+    let mut care = result.ok().flatten().unwrap_or_default();
+    care.advance(now());
+    (care, failed)
+}
+fn store_care() {
+    if cfg!(test) {
+        return;
+    }
+    let s = state();
+    let failed = crate::save::path()
+        .ok_or(())
+        .and_then(|p| crate::save::access(&p, 0, Some(s.care)))
+        .is_err();
+    edit(|s| s.save_error = failed)
+}
+unsafe fn act(h: Handle, action: Action) {
+    if state().hidden {
+        show(h, true)
+    }
+    let mut care = state().care;
+    care.advance(now());
+    let skip = matches!(action, Action::Meal | Action::Treat) && care.full == 100;
+    let msg = care.apply(action);
+    edit(|s| {
+        s.care = care;
+        s.note = msg;
+    });
+    store_care();
+    let p = if skip || state().paused {
+        Pose::Idle
+    } else {
+        match action {
+            Action::Meal => Pose::Eat(0, false),
+            Action::Treat => Pose::Eat(0, true),
+            Action::Rest => Pose::Nap(0),
+            Action::Rub => Pose::Rub(0),
+            Action::Throw(hit) => Pose::Fetch(0, hit),
+        }
+    };
+    pose(h, p);
+    panel::paint(h);
+}
+unsafe fn play(h: Handle) {
+    if state().hidden {
+        show(h, true)
+    }
+    panel::open(h);
+    edit(|s| {
+        s.game = Some(Fetch::default());
+        s.note = "Ready? Three throws!";
+    });
+    panel::paint(h);
+    SetTimer(h, PLAY, 40, 0);
+}
+unsafe fn toss(h: Handle) {
+    let Some(mut f) = state().game else { return };
+    if f.cooldown > 0 {
+        return;
+    }
+    if f.throws >= 3 {
+        play(h);
+        return;
+    }
+    if let Some(hit) = f.toss() {
+        edit(|s| s.game = Some(f));
+        act(h, Action::Throw(hit));
+    }
+}
+unsafe fn rub(h: Handle, lp: isize) {
+    let s = state();
+    if s.grab.is_some()
+        || s.game.is_some()
+        || matches!(s.pose, Pose::Eat(..) | Pose::Fetch(..) | Pose::Rub(..))
+    {
+        return;
+    }
+    let time = std::time::Instant::now();
+    let point = Point {
+        x: lp as i16 as i32,
+        y: (lp >> 16) as i16 as i32,
+    };
+    let distance = if let Some((prev, t)) = s.stroke {
+        if t.elapsed().as_millis() < 450 {
+            s.distance + (point.x - prev.x).abs() + (point.y - prev.y).abs()
+        } else {
+            0
+        }
+    } else {
+        0
+    };
+    let reward = distance >= s.side && s.last_rub.is_none_or(|t| t.elapsed().as_secs() >= 2);
+    edit(|s| {
+        s.stroke = Some((point, time));
+        s.distance = if reward { 0 } else { distance };
+        if reward {
+            s.last_rub = Some(time)
+        }
+    });
+    if reward {
+        act(h, Action::Rub)
+    }
+}
+unsafe fn animate(h: Handle) {
+    let s = state();
+    let next = match s.pose {
+        Pose::Eat(i, t) if i < 7 => Pose::Eat(i + 1, t),
+        Pose::Eat(..) => Pose::Happy,
+        Pose::Rub(i) if i < 6 => Pose::Rub(i + 1),
+        Pose::Fetch(i, t) if i < 9 => Pose::Fetch(i + 1, t),
+        Pose::Fetch(_, true) => Pose::Happy,
+        Pose::Nap(i) if i < 7 => Pose::Nap(i + 1),
+        Pose::Wag(i) if i < 7 => Pose::Wag(i + 1),
+        Pose::Hungry(i) if i < 4 => Pose::Hungry(i + 1),
+        Pose::Bounce(i) if i < 9 => Pose::Bounce(i + 1),
+        Pose::Trot(i, right) if i < 17 && !s.panel_open && !s.stay => {
+            let at = pos(h);
+            let r = monitor(center(at, s.side)).work;
+            let pt = cursor();
+            if (pt.x - at.x).abs() < s.side + 30 && (pt.y - at.y).abs() < s.side + 30 {
+                Pose::Idle
+            } else {
+                let x = at.x + (if right { 1 } else { -1 }) * (s.side / 22).max(2);
+                let p = clamp(Point { x, y: at.y }, r, s.side);
+                SetWindowPos(h, 0, p.x, p.y, 0, 0, MOVE_ONLY);
+                Pose::Trot(i + 1, right)
+            }
+        }
+        Pose::Idle => {
+            if fullscreen(h) {
+                SetTimer(h, ANIMATE, 10000, 0);
+                return;
+            }
+            edit(|s| {
+                s.care.advance(now());
+                s.cycle = s.cycle.wrapping_add(1)
+            });
+            let step = s.cycle % 9;
+            if s.care.full < 24 && step % 3 == 0 {
+                Pose::Hungry(0)
+            } else if s.care.energy < 20 && step % 4 == 0 {
+                Pose::Nap(0)
+            } else {
+                match step {
+                    1 | 5 if !s.stay && !s.panel_open => {
+                        let at = pos(h);
+                        let r = monitor(center(at, s.side)).work;
+                        let right =
+                            at.x - s.side < r.left || (at.x + s.side * 2 < r.right && s.forward);
+                        edit(|s| {
+                            s.forward = !(right && at.x + s.side * 3 >= r.right)
+                                && (right || at.x - s.side * 2 < r.left)
+                        });
+                        Pose::Trot(0, right)
+                    }
+                    2 | 7 => Pose::Bounce(0),
+                    3 | 6 => Pose::Blink,
+                    _ => Pose::Wag(0),
+                }
+            }
+        }
+        _ => Pose::Idle,
+    };
+    pose(h, next)
+}
+
 unsafe fn notify(h: Handle, action: u32) -> bool {
     let mut n: Notify = zeroed();
     n.size = size_of::<Notify>() as u32;
@@ -250,6 +460,9 @@ unsafe fn show(h: Handle, visible: bool) {
         return;
     }
     drop_pet(h);
+    if !visible {
+        panel::close()
+    }
     edit(|s| s.hidden = !visible);
     if visible {
         reposition(h, false, GetDpiForWindow(h));
@@ -261,6 +474,53 @@ unsafe fn show(h: Handle, visible: bool) {
 }
 unsafe fn command(h: Handle, id: u32) {
     match id {
+        10 | 11 | 13 => {
+            if state().hidden {
+                show(h, true)
+            }
+            panel::open(h);
+            command(h, 21);
+            act(
+                h,
+                match id {
+                    10 => Action::Meal,
+                    11 => Action::Treat,
+                    _ => Action::Rest,
+                },
+            )
+        }
+        12 => play(h),
+        14 => edit(|s| s.stay = !s.stay),
+        20 => panel::close(),
+        21 => {
+            KillTimer(h, PLAY);
+            edit(|s| {
+                s.game = None;
+                s.note = ""
+            });
+            panel::paint(h);
+        }
+        22 => toss(h),
+        23 => {
+            connect(h);
+            let body = if state().tray {
+                "Windows accepted the tray icon. Check the hidden icons arrow beside the clock."
+            } else {
+                "Windows blocked the tray icon. Right-click your pet for all controls. Hide is disabled until Windows accepts it."
+            };
+            MessageBoxW(
+                h,
+                wide(body).as_ptr(),
+                wide("Tamagachi tray").as_ptr(),
+                0x40,
+            );
+        }
+        24 => {
+            if state().hidden {
+                show(h, true)
+            }
+            panel::open(h);
+        }
         1 => show(h, state().hidden),
         2 => {
             edit(|s| s.paused = !s.paused);
@@ -289,7 +549,13 @@ unsafe fn menu(h: Handle) {
     let item = |id, flags, label: &str| {
         AppendMenuW(popup, flags, id, wide(label).as_ptr());
     };
-    item(0, 3, "Tamagachi   /   Pip");
+    item(24, 0, "&Care and stats");
+    item(10, 0, "Feed a &meal");
+    item(11, 0, "Give a &treat");
+    item(12, 0, "Play &fetch");
+    item(13, 0, "Take a &nap");
+    item(14, if s.stay { 8 } else { 0 }, "Stay in place");
+    item(23, 0, "Check tray icon");
     item(0, 0x800, "");
     item(
         1,
@@ -319,6 +585,7 @@ unsafe extern "system" fn window(h: Handle, msg: u32, wp: usize, lp: isize) -> i
     }
     match msg {
         0x21 => return 3, // WM_MOUSEACTIVATE -> MA_NOACTIVATE
+        0x200 => rub(h, lp),
         DOWN => grab(h, cursor()),
         UP => {
             drag_to(h, cursor());
@@ -344,15 +611,20 @@ unsafe extern "system" fn window(h: Handle, msg: u32, wp: usize, lp: isize) -> i
                     }
                 }
             }
-            ANIMATE if !s.paused && !s.hidden && s.grab.is_none() => {
-                if s.pose != Pose::Idle {
-                    pose(h, Pose::Idle)
-                } else if fullscreen(h) {
-                    SetTimer(h, ANIMATE, 10000, 0);
-                } else {
-                    pose(h, Pose::Blink)
+            PLAY if s.panel_open && s.game.is_some() => {
+                let mut f = s.game.unwrap();
+                f.tick();
+                edit(|s| s.game = Some(f));
+                if f.throws >= 3 && f.cooldown == 0 {
+                    KillTimer(h, PLAY);
                 }
+                panel::paint(h)
             }
+            REFRESH if s.panel_open => {
+                edit(|s| s.care.advance(now()));
+                panel::paint(h)
+            }
+            ANIMATE if !s.paused && !s.hidden && s.grab.is_none() => animate(h),
             RECONNECT => connect(h),
             _ => {}
         },
@@ -446,11 +718,15 @@ unsafe fn open() -> Result<Handle, &'static str> {
         DestroyIcon(icon);
         return Err("Could not create the pet window.");
     }
+    let (care, save_error) = read_care(0);
     let restore_msg = RegisterWindowMessageW(wide("TaskbarCreated").as_ptr());
     edit(|s| {
         *s = State {
             icon,
             restore_msg,
+            owner: h,
+            care,
+            save_error,
             side,
             size: 1,
             ..State::default()
@@ -465,12 +741,15 @@ unsafe fn open() -> Result<Handle, &'static str> {
     connect(h);
     ShowWindow(h, SW_SHOWNOACTIVATE);
     arm(h);
+    if !cfg!(test) {
+        panel::open(h)
+    }
     Ok(h)
 }
 pub fn run() {
     unsafe {
         SetProcessDpiAwarenessContext(-4);
-        let lock = CreateMutexW(null(), 0, wide(r"Local\Tamagachi.Pip.v1").as_ptr());
+        let lock = CreateMutexW(null(), 0, wide(r"Local\Tamagachi.Pip.v2").as_ptr());
         if lock != 0 && GetLastError() == 183 {
             let existing = FindWindowW(wide(CLASS).as_ptr(), null());
             if existing != 0 {

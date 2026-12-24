@@ -81,6 +81,69 @@ fn live_overlay() {
         assert_eq!(state().pose, Pose::Happy);
         window(h, WM_TIMER, ANIMATE, 0);
         assert_eq!(state().pose, Pose::Idle);
+        assert!(state().panel_open);
+        let card = state().panel;
+        let pt = pos(card);
+        assert_ne!(card, 0);
+        assert_eq!(
+            WindowFromPoint(Point {
+                x: pt.x + 28,
+                y: pt.y + 30
+            }),
+            card
+        );
+        let click = |x, y| {
+            let dpi = GetDpiForWindow(h);
+            panel::proc(
+                card,
+                UP,
+                0,
+                ((scale(y, dpi) << 16) | scale(x, dpi)) as isize,
+            );
+        };
+        click(50, 220);
+        assert_eq!(state().care.full, 79);
+        assert_eq!(state().pose, Pose::Eat(0, false));
+        for _ in 0..9 {
+            animate(h)
+        }
+        click(125, 220);
+        assert_eq!(state().care.full, 91);
+        assert_eq!(state().pose, Pose::Eat(0, true));
+        click(211, 220);
+        assert!(state().game.is_some());
+        for t in [20, 29, 13] {
+            edit(|s| s.game.as_mut().unwrap().step = t);
+            click(210, 225);
+            for _ in 0..10 {
+                animate(h)
+            }
+            edit(|s| {
+                for _ in 0..26 {
+                    s.game.as_mut().unwrap().tick()
+                }
+            });
+        }
+        assert_eq!(state().game.unwrap().hits, 3);
+        assert_eq!(state().care.energy, 67);
+        click(52, 220);
+        click(282, 220);
+        assert_eq!(state().pose, Pose::Nap(0));
+        assert_eq!(state().care.energy, 95);
+        click(300, 30);
+        assert!(!state().panel_open);
+        let bond = state().care.bond;
+        for n in 0..8 {
+            rub(
+                h,
+                if n % 2 == 0 {
+                    20
+                } else {
+                    state().side as isize / 2
+                },
+            );
+        }
+        assert_eq!(state().care.bond, bond + 2);
         command(h, 2);
         assert!(state().paused);
         command(h, 1);

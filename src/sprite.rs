@@ -20,6 +20,14 @@ pub enum Pose {
     Blink,
     Picked,
     Happy,
+    Eat(u8, bool), // frame, treat
+    Fetch(u8, bool),
+    Nap(u8),
+    Rub(u8),
+    Trot(u8, bool),
+    Bounce(u8),
+    Wag(u8),
+    Hungry(u8),
 }
 
 struct Canvas(Frame);
@@ -64,8 +72,8 @@ impl Canvas {
             self.oval(x - side, y - 4, 2, 1, MILK);
             self.block(x + side * 4 - 1, y + 4, 3, 2, ROSE);
             match pose {
-                Pose::Blink => self.block(x - 2, y + 2, 5, 1, INK),
-                Pose::Happy => {
+                Pose::Nap(_) | Pose::Blink => self.block(x - 2, y + 2, 5, 1, INK),
+                Pose::Rub(_) | Pose::Eat(_, _) | Pose::Happy => {
                     self.block(x - 2, y + 1, 5, 2, INK);
                     self.block(x - 1, y, 3, 1, INK);
                     self.block(x - 1, y + 2, 3, 1, DARK);
@@ -82,7 +90,10 @@ impl Canvas {
         self.block(17, y + 3, 5, 2, INK);
         self.block(18, y + 5, 3, 1, INK);
         self.block(18, y + 3, 2, 1, DARK);
-        if pose == Pose::Happy || pose == Pose::Picked {
+        if matches!(
+            pose,
+            Pose::Happy | Pose::Picked | Pose::Eat(1 | 3 | 5 | 7, _) | Pose::Rub(_)
+        ) {
             self.oval(19, y + 7, 2, 1, INK);
             self.block(18, y + 8, 3, 1, ROSE);
         } else {
@@ -100,7 +111,11 @@ impl Canvas {
         self.block(19, y - 14, 1, 3, PINE);
     }
     fn tail(&mut self, pose: Pose) {
-        let lift = if pose == Pose::Picked { 3 } else { 0 };
+        let lift = match pose {
+            Pose::Picked => 3,
+            Pose::Wag(i) | Pose::Trot(i, _) | Pose::Rub(i) => [0, 2, 4, 2, 0, -2][i as usize % 6],
+            _ => 0,
+        };
         for (x, y) in [(28, 39), (33, 39), (37, 36), (40, 32), (40, 28), (40, 25)] {
             self.dot(x, y - lift, 6, INK)
         }
@@ -123,10 +138,24 @@ impl Canvas {
         self.oval(19, 37 + dy, 6, 5, CREAM);
         for s in [-1, 1] {
             let x = 19 + s * 7;
+            let dy = dy
+                + match pose {
+                    Pose::Trot(i, _) => {
+                        if (i % 4 < 2) == (s == 1) {
+                            -2
+                        } else {
+                            0
+                        }
+                    }
+                    _ => 0,
+                };
             self.oval(x, 42 + dy, 4, 3, INK);
             self.oval(x, 42 + dy, 3, 2, DARK);
             self.block(x - 1, 41 + dy, 2, 1, 0xff965465);
-            let arm = if pose == Pose::Happy || pose == Pose::Picked {
+            let arm = if matches!(
+                pose,
+                Pose::Happy | Pose::Picked | Pose::Bounce(_) | Pose::Fetch(_, true)
+            ) {
                 12
             } else {
                 8
@@ -150,6 +179,16 @@ pub fn render(pose: Pose) -> Frame {
     let dy = match pose {
         Pose::Happy => -2,
         Pose::Picked => -1,
+        Pose::Trot(i, _) => [0, -1, -2, -1][i as usize % 4],
+        Pose::Bounce(i) | Pose::Fetch(i, _) => [0, 1, 0, -1, -2, -2, -1, 0, 1, 0][i as usize % 10],
+        Pose::Eat(i, _) | Pose::Rub(i) => {
+            if i % 2 == 0 {
+                0
+            } else {
+                -1
+            }
+        }
+        Pose::Nap(i) => 1 + (i % 2) as i32,
         _ => 0,
     };
     c.tail(pose);
@@ -169,6 +208,112 @@ pub fn render(pose: Pose) -> Frame {
             }
         }
         c.block(39, 6, 1, 1, MILK);
+    }
+    match pose {
+        Pose::Eat(i, treat) => {
+            let y = 36 - (i % 2) as i32 * 4;
+            c.food(19, y, treat, i);
+            for s in [-1, 1] {
+                c.dot(19 + s * 6, y + 2, 3, INK);
+                c.dot(19 + s * 6, y + 2, 2, DARK)
+            }
+            if i > 3 {
+                c.block(11, y - 4, 2, 2, LIGHT);
+                c.block(25, y - 6, 2, 2, MILK)
+            }
+        }
+        Pose::Fetch(i, hit) => {
+            let t = i.min(9) as i32;
+            let x = if hit { 41 - 22 * t / 9 } else { 39 - t * 3 };
+            let y = if hit {
+                33 - (9 - t) * t
+            } else {
+                18 - ((9 - t) * t) / 2
+            };
+            c.ball(x, y);
+            if hit && i > 6 {
+                c.spark(36, 10)
+            }
+        }
+        Pose::Rub(i) => {
+            c.heart(36, 9 - (i % 5) as i32);
+            c.heart(1, 6 + (i % 3) as i32);
+        }
+        Pose::Nap(i) => {
+            let y = 3 + (i % 3) as i32;
+            for (x, dy) in [(32, 7), (39, 0)] {
+                c.block(x, y + dy, 6, 2, INK);
+                c.block(x, y + dy + 5, 6, 2, INK);
+                for j in 0..4 {
+                    c.block(x + 4 - j, y + dy + j + 1, 2, 2, INK)
+                }
+            }
+        }
+        Pose::Hungry(i) => c.food(39, 7 + i as i32 % 2, false, 0),
+        Pose::Bounce(i) => c.spark(40, 8 + (i % 3) as i32),
+        Pose::Trot(_, true) => {
+            for row in &mut c.0 {
+                row.reverse()
+            }
+        }
+        _ => {}
+    }
+    c.0
+}
+impl Canvas {
+    fn spark(&mut self, x: i32, y: i32) {
+        self.block(x - 1, y - 4, 3, 9, 0xffffb229);
+        self.block(x - 4, y - 1, 9, 3, 0xffffb229);
+        self.dot(x, y, 1, MILK);
+    }
+    fn heart(&mut self, x: i32, y: i32) {
+        for (j, (a, b)) in [(1, 2), (0, 7), (0, 7), (1, 5), (2, 3), (3, 1)]
+            .into_iter()
+            .enumerate()
+        {
+            self.block(x + a, y + j as i32, b, 1, 0xfff03b68)
+        }
+        self.block(x + 4, y, 2, 1, 0xfff03b68)
+    }
+    fn ball(&mut self, x: i32, y: i32) {
+        self.dot(x, y, 5, INK);
+        self.dot(x, y, 4, 0xfffb4759);
+        self.block(x - 4, y, 9, 2, MILK);
+        self.dot(x - 1, y - 2, 1, MILK);
+    }
+    fn food(&mut self, x: i32, y: i32, treat: bool, step: u8) {
+        if treat {
+            self.dot(x, y, 6, INK);
+            self.dot(x, y, 5, 0xffdc7738);
+            self.dot(x, y - 1, 4, 0xffffc563);
+            for (a, b) in [(-2, -3), (2, -2), (1, 2), (-3, 1)] {
+                self.block(x + a, y + b, 2, 2, DARK)
+            }
+            if step >= 4 {
+                self.dot(x + 3, y - 3, 3, MILK)
+            }
+        } else {
+            self.oval(x, y, 7, 5, INK);
+            self.oval(x, y - 1, 6, 4, MILK);
+            self.block(x - 5, y - 2, 3, 2, TEAL);
+            self.block(x, y - 3, 3, 2, 0xffeb4839);
+            self.block(x - 6, y, 13, 3, PINE);
+            self.block(x - 5, y + 2, 11, 2, TEAL);
+            self.block(x - 7, y, 15, 1, INK);
+        }
+    }
+}
+pub fn symbol(which: usize) -> Frame {
+    let mut c = Canvas([[0; SIDE]; SIDE]);
+    match which {
+        0 | 1 => c.food(24, 24, which == 1, 0),
+        2 => c.ball(24, 24),
+        _ => {
+            c.dot(24, 24, 6, INK);
+            c.dot(24, 24, 5, 0xffffbf42);
+            c.dot(27, 21, 4, 0xffeee6ff);
+            c.block(28, 18, 2, 2, INK)
+        }
     }
     c.0
 }
