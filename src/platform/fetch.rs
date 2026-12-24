@@ -224,7 +224,9 @@ pub(super) unsafe fn tick(h: Handle) {
     let dt = g.last.elapsed().as_secs_f64().clamp(0.01, 0.05);
     g.last = Instant::now();
     let prev = g.runner;
-    let done = g.advance(dt, 595.);
+    let s = state();
+    let speed = progress::speed(s.kind, s.profile.map_or(0, |p| p.seed));
+    let done = g.advance(dt, speed);
     edit(|s| s.game = Some(g));
     let at = Point {
         x: g.runner.round() as i32,

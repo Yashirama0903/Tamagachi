@@ -6,8 +6,10 @@ mod panel;
 use crate::care::{now, Action, Care};
 const PLAY: usize = 4;
 const END_FETCH: usize = 6;
+const DISMISS: usize = 7;
 const REFRESH: usize = 5;
 mod ffi;
+use crate::progress::{self, PoseKind, Profile};
 use crate::sprite::{Pose, Species};
 use ffi::*;
 use std::{
@@ -47,6 +49,8 @@ struct State {
     panel: Handle,
     panel_open: bool,
     picker: bool,
+    detail: Option<Species>,
+    profile: Option<Profile>,
     kind: Species,
     sessions: [Option<Care>; 6],
     care: Care,
@@ -59,6 +63,7 @@ struct State {
     cycle: u32,
     stay: bool,
     forward: bool,
+    walk: u32,
     stroke: Option<(Point, std::time::Instant)>,
     distance: i32,
     last_rub: Option<std::time::Instant>,
@@ -158,7 +163,12 @@ unsafe fn layer(h: Handle) {
 }
 unsafe fn fullscreen(h: Handle) -> bool {
     let fg = GetForegroundWindow();
-    if fg == 0 || fg == h || fg == GetDesktopWindow() || fg == GetShellWindow() {
+    if fg == 0
+        || fg == h
+        || fg == GetDesktopWindow()
+        || fg == GetShellWindow()
+        || FindWindowExW(fg, 0, wide("SHELLDLL_DefView").as_ptr(), null()) != 0
+    {
         return false;
     }
     let mut r = Rect::default();
@@ -171,7 +181,7 @@ unsafe fn fullscreen(h: Handle) -> bool {
 unsafe fn arm(h: Handle) {
     KillTimer(h, ANIMATE);
     let s = state();
-    if s.paused || s.hidden || s.grab.is_some() || s.game.is_some() {
+    if s.profile.is_none() || s.paused || s.hidden || s.grab.is_some() || s.game.is_some() {
         return;
     }
     let delay = match s.pose {
@@ -179,7 +189,7 @@ unsafe fn arm(h: Handle) {
         Pose::Happy => 850,
         Pose::Eat(..) => 170,
         Pose::Nap(_) => 420,
-        Pose::Trot(..) => 60,
+        Pose::Trot(..) => 66,
         Pose::Wag(_) => {
             if s.kind == Species::Dog {
                 86
@@ -239,6 +249,8 @@ unsafe fn grab(h: Handle, p: Point) {
         y: p.y - here.y,
     };
     edit(|s| {
+        s.distance = 0;
+        s.stroke = None;
         s.grab = Some(Grab {
             start: p,
             offset,
@@ -246,6 +258,7 @@ unsafe fn grab(h: Handle, p: Point) {
         })
     });
     layer(h);
+    KillTimer(h, DISMISS);
     if !state().paused {
         pose(h, Pose::Picked)
     }
@@ -303,63 +316,76 @@ unsafe fn drop_pet(h: Handle) {
     }
 }
 fn read_care(slot: u8) -> (Care, bool) {
-    if cfg!(test) {
-        return (Care::default(), false);
-    }
     let result = crate::save::path()
         .ok_or(())
-        .and_then(|p| crate::save::access(&p, slot, None));
+        .and_then(|p| crate::save::access(&p, slot));
     let failed = result.is_err();
     let mut care = result.ok().flatten().unwrap_or_default();
     care.advance(now());
     (care, failed)
 }
 fn store_care() {
-    if cfg!(test) {
-        return;
-    }
     let s = state();
+    let Some(mut profile) = s.profile else { return };
+    profile.above = s.on_top;
+    profile.stay = s.stay;
+    profile.size = s.size;
+    edit(|s| s.profile = Some(profile));
     let failed = crate::save::path()
         .ok_or(())
-        .and_then(|p| crate::save::access(&p, s.kind as u8, Some(s.care)))
+        .and_then(|p| crate::save::store(&p, profile, s.care))
         .is_err();
     edit(|s| s.save_error = failed)
 }
-fn last_pet() -> Species {
-    if cfg!(test) {
-        return Species::default();
-    }
-    crate::save::path()
-        .and_then(|p| std::fs::read(p.with_file_name("active.pet")).ok())
-        .and_then(|b| Species::ALL.get(*b.first()? as usize).copied())
-        .unwrap_or_default()
-}
 unsafe fn choose(h: Handle, kind: Species) {
     let old = state();
-    edit(|s| s.sessions[s.kind as usize] = Some(s.care));
-    let (mut care, error) = state().sessions[kind as usize]
-        .map(|c| (c, false))
-        .unwrap_or_else(|| read_care(kind as u8));
+    if old.profile.is_some_and(|p| !p.allowed(kind)) {
+        return;
+    }
+    let (mut care, error) = if old.profile.is_some() && old.kind == kind {
+        (old.care, false)
+    } else {
+        old.sessions[kind as usize]
+            .map(|c| (c, false))
+            .unwrap_or_else(|| read_care(kind as u8))
+    };
+    if error {
+        edit(|s| s.save_error = true);
+        panel::paint(h);
+        return;
+    }
     care.advance(now());
+    let mut p = old.profile.unwrap_or_else(|| Profile::new(kind, care));
+    if !p.switch(kind) {
+        return;
+    }
     edit(|s| {
-        s.care = care;
-        s.save_error = error;
+        if s.profile.is_some() {
+            s.sessions[s.kind as usize] = Some(s.care);
+        }
+        s.profile = Some(p);
         s.kind = kind;
+        s.care = care;
         s.picker = false;
+        s.detail = None;
         s.note = "";
         s.cycle = 0;
-        s.stroke = None;
         s.distance = 0;
+        s.stroke = None;
+        s.last_rub = None;
     });
-    if !error && !cfg!(test) {
-        store_care();
-        if !state().save_error
-            && crate::save::path().is_none_or(|p| {
-                std::fs::write(p.with_file_name("active.pet"), [kind as u8]).is_err()
-            })
-        {
-            edit(|s| s.save_error = true)
-        }
+    store_care();
+    if state().save_error {
+        edit(|s| {
+            *s = old;
+            s.save_error = true;
+        });
+        panel::paint(h);
+        return;
+    }
+    if old.profile.is_none() {
+        ShowWindow(h, SW_SHOWNOACTIVATE);
+        SetTimer(h, DISMISS, 10000, 0);
     }
     let icon = drawing::tray_icon();
     if icon != 0 {
@@ -391,7 +417,18 @@ unsafe fn act(h: Handle, action: Action) {
     let mut care = state().care;
     care.advance(now());
     let skip = matches!(action, Action::Meal | Action::Treat) && care.full == 100;
-    let msg = care.apply(action);
+    let Some(mut p) = state().profile else { return };
+    let before = care.bond;
+    let mut msg = care.apply(action);
+    if !skip {
+        progress::reward(&mut care, p.active, p.seed, action);
+        if p.record(action, care, progress::today()) {
+            msg = "New pet unlocked! Open Pets.";
+        } else if before < progress::REVEAL_BOND && care.bond >= progress::REVEAL_BOND {
+            msg = "Trait revealed! Open Traits.";
+        }
+    }
+    edit(|s| s.profile = Some(p));
     edit(|s| {
         s.care = care;
         s.note = msg;
@@ -464,9 +501,17 @@ unsafe fn animate(h: Handle) {
             if (pt.x - mid.x).abs() < s.side / 2 + 24 && (pt.y - mid.y).abs() < s.side / 2 + 24 {
                 Pose::Idle
             } else {
-                let stride = scale(8, GetDpiForWindow(h));
+                let stride = scale(progress::nature(s.kind).pace, GetDpiForWindow(h));
                 let x = at.x + if right { stride } else { -stride };
-                let p = clamp(Point { x, y: at.y }, r, s.side);
+                // Wander across a few different heights and regularly come
+                // back down to the taskbar. Pinned pets never enter this path.
+                let height = (r.bottom - r.top - s.side).max(0);
+                let phase = s.walk as usize % 10;
+                let band = [100, 83, 72, 98, 100, 61, 28, 48, 80, 100][phase];
+                let target = r.top + height * band / 100 - 3;
+                let climb = (stride / 2).max(1);
+                let y = at.y + (target - at.y).clamp(-climb, climb);
+                let p = clamp(Point { x, y }, r, s.side);
                 let turn = p.x != x;
                 if turn {
                     edit(|s| s.forward = !right);
@@ -497,9 +542,16 @@ unsafe fn animate(h: Handle) {
                             && !s.panel_open
                             && s.rest_until.is_none_or(|t| std::time::Instant::now() >= t) =>
                     {
+                        edit(|s| s.walk = s.walk.wrapping_add(1));
                         Pose::Trot(0, s.forward)
                     }
                     2 | 7 => Pose::Bounce(0),
+                    1 | 4 => match progress::nature(s.kind).signature {
+                        PoseKind::Wag => Pose::Wag(0),
+                        PoseKind::Leap => Pose::Bounce(0),
+                        PoseKind::Nap => Pose::Nap(0),
+                        PoseKind::Watch => Pose::Blink,
+                    },
                     3 | 6 => Pose::Blink,
                     _ => Pose::Wag(0),
                 }
@@ -565,7 +617,13 @@ unsafe fn show(h: Handle, visible: bool) {
     pose(h, Pose::Idle)
 }
 unsafe fn command(h: Handle, id: u32) {
+    if state().profile.is_none() && !matches!(id, 0 | 7 | 20 | 25 | 26 | 30..=35) {
+        edit(|s| s.picker = true);
+        panel::open(h);
+        return;
+    }
     if id != 0 {
+        KillTimer(h, DISMISS);
         fetch::stop();
     }
     match id {
@@ -575,17 +633,38 @@ unsafe fn command(h: Handle, id: u32) {
             }
             KillTimer(h, PLAY);
             edit(|s| {
-                s.picker = !s.picker;
+                if s.detail.is_some() {
+                    s.picker = true;
+                } else {
+                    s.picker = s.profile.is_none() || !s.picker;
+                }
+                s.detail = None;
                 s.game = None;
                 s.note = "";
             });
             panel::open(h);
         }
-        30..=35 => choose(h, Species::ALL[(id - 30) as usize]),
+        26 => {
+            if let Some(kind) = state().detail {
+                choose(h, kind);
+            }
+        }
+        27 => {
+            edit(|s| {
+                s.picker = true;
+                s.detail = Some(s.kind)
+            });
+            panel::open(h);
+        }
+        30..=35 => {
+            edit(|s| s.detail = Some(Species::ALL[(id - 30) as usize]));
+            panel::paint(h);
+        }
         10 | 11 | 13 => {
             if state().hidden {
                 show(h, true)
             }
+            let quick = !state().panel_open;
             panel::open(h);
             command(h, 21);
             act(
@@ -595,7 +674,10 @@ unsafe fn command(h: Handle, id: u32) {
                     11 => Action::Treat,
                     _ => Action::Rest,
                 },
-            )
+            );
+            if quick {
+                SetTimer(h, DISMISS, 3600, 0);
+            }
         }
         12 => fetch::start(h),
         15 => {
@@ -607,6 +689,7 @@ unsafe fn command(h: Handle, id: u32) {
             show(h, true);
             let s = state();
             let p = cursor();
+            // The tray may be on a different monitor.
             let at = clamp(
                 Point {
                     x: p.x - s.side / 2,
@@ -623,11 +706,15 @@ unsafe fn command(h: Handle, id: u32) {
         }
         17 => {}
         14 => edit(|s| s.stay = !s.stay),
+        20 if state().profile.is_none() => {
+            DestroyWindow(h);
+        }
         20 => panel::close(),
         21 => {
             KillTimer(h, PLAY);
             edit(|s| {
                 s.picker = false;
+                s.detail = None;
                 s.game = None;
                 s.note = ""
             });
@@ -672,44 +759,66 @@ unsafe fn command(h: Handle, id: u32) {
         }
         _ => {}
     }
+    if matches!(id, 4..=6 | 14 | 15) {
+        store_care();
+    }
 }
-unsafe fn menu(h: Handle) {
-    let s = state();
+unsafe fn build_menu(s: State) -> Handle {
     let popup = CreatePopupMenu();
     if popup == 0 {
-        return;
+        return 0;
     }
     let item = |id, flags, label: &str| {
         AppendMenuW(popup, flags, id, wide(label).as_ptr());
     };
-    if s.game.is_some() {
-        item(17, 0, "End fetch");
-    }
-    item(24, 0, "&Care and stats");
-    item(10, 0, "Feed a &meal");
-    item(11, 0, "Give a &treat");
-    item(12, 0, "Play &fetch  ·  drag the ball");
-    item(13, 0, "Take a &nap");
-    item(25, 0, "Choose &pet…");
-    item(0, 0x800, "");
-    item(16, 0, "Move pet here");
-    item(15, if s.on_top { 8 } else { 0 }, "Keep above apps");
-    item(14, if s.stay { 8 } else { 0 }, "Stay in place");
-    item(23, 0, "Check tray icon");
-    item(0, 0x800, "");
-    item(
-        1,
-        if s.tray { 0 } else { 3 },
-        if s.hidden { "&Show pet" } else { "&Hide pet" },
-    );
-    item(2, if s.paused { 8 } else { 0 }, "&Pause motion");
-    item(3, 0, "&Reset position");
-    item(0, 0x800, "");
-    for (i, label) in ["S&mall", "&Medium", "&Large"].iter().enumerate() {
-        item(i + 4, if i == s.size { 8 } else { 0 }, label)
+    if s.profile.is_none() {
+        item(24, 0, "Choose main pet");
+    } else {
+        if s.game.is_some() {
+            item(17, 0, "End fetch");
+        }
+        item(10, 0, "Feed a &meal");
+        item(11, 0, "Give a &treat");
+        item(12, 0, "Play &fetch");
+        item(13, 0, "Take a &nap");
+        item(0, 0x800, "");
+        item(24, 0, "&Care and stats");
+        item(25, 0, "&Pets and quests");
+        item(0, 0x800, "");
+        item(16, 0, "Move pet here");
+        let options = CreatePopupMenu();
+        if options != 0 {
+            let opt = |id, flags, label: &str| {
+                AppendMenuW(options, flags, id, wide(label).as_ptr());
+            };
+            opt(15, if s.on_top { 8 } else { 0 }, "Keep above apps");
+            opt(14, if s.stay { 8 } else { 0 }, "Stay in place");
+            opt(2, if s.paused { 8 } else { 0 }, "Pause motion");
+            opt(3, 0, "Reset position");
+            opt(0, 0x800, "");
+            for (i, name) in ["Small", "Medium", "Large"].iter().enumerate() {
+                opt(4 + i, if s.size == i { 8 } else { 0 }, name);
+            }
+            opt(0, 0x800, "");
+            opt(23, 0, "Check tray icon");
+            item(options as usize, 0x10, "Size and movement");
+        }
+        item(
+            1,
+            if s.tray { 0 } else { 3 },
+            if s.hidden { "Show pet" } else { "Hide pet" },
+        );
     }
     item(0, 0x800, "");
     item(7, 0, "E&xit Tamagachi");
+    popup
+}
+unsafe fn menu(h: Handle) {
+    KillTimer(h, DISMISS);
+    let popup = build_menu(state());
+    if popup == 0 {
+        return;
+    }
     let p = cursor();
     // Only an explicit context menu requests foreground for keyboard dismissal.
     SetForegroundWindow(h);
@@ -745,6 +854,23 @@ unsafe extern "system" fn window(h: Handle, msg: u32, wp: usize, lp: isize) -> i
             _ => {}
         },
         WM_TIMER => match wp {
+            DISMISS => {
+                KillTimer(h, DISMISS);
+                if s.panel_open && !s.picker && s.game.is_none() && !s.save_error {
+                    let p = cursor();
+                    let mut r = Rect::default();
+                    if GetWindowRect(s.panel, &mut r) != 0
+                        && p.x >= r.left
+                        && p.x < r.right
+                        && p.y >= r.top
+                        && p.y < r.bottom
+                    {
+                        SetTimer(h, DISMISS, 2600, 0);
+                    } else {
+                        panel::close();
+                    }
+                }
+            }
             END_FETCH => fetch::stop(),
             DRAG => {
                 let primary = if GetSystemMetrics(23) != 0 { 2 } else { 1 };
@@ -820,7 +946,13 @@ unsafe extern "system" fn window(h: Handle, msg: u32, wp: usize, lp: isize) -> i
 unsafe fn open() -> Result<Handle, &'static str> {
     let instance = GetModuleHandleW(null());
     let name = wide(CLASS);
-    let kind = last_pet();
+    let profile = {
+        let path = crate::save::path().ok_or("Cannot open the local pet folder.")?;
+        crate::save::profile(&path)
+            .map_err(|_| "Your pet save could not be read. It has been left in place.")?
+    };
+    let kind = profile.map(|p| p.active).unwrap_or_default();
+    let size = profile.map(|p| p.size).unwrap_or(1);
     edit(|s| s.kind = kind);
     let icon = drawing::tray_icon();
     if icon == 0 {
@@ -842,7 +974,7 @@ unsafe fn open() -> Result<Handle, &'static str> {
         DestroyIcon(icon);
         return Err("Could not register the pet window.");
     }
-    let side = scale(SIZES[1], GetDpiForSystem());
+    let side = scale(SIZES[size], GetDpiForSystem());
     let work = monitor(Point::default()).work;
     let at = clamp(
         Point {
@@ -870,7 +1002,16 @@ unsafe fn open() -> Result<Handle, &'static str> {
         DestroyIcon(icon);
         return Err("Could not create the pet window.");
     }
-    let (care, save_error) = read_care(kind as u8);
+    let (care, save_error) = if profile.is_some() {
+        read_care(kind as u8)
+    } else {
+        (Care::default(), false)
+    };
+    if save_error {
+        DestroyWindow(h);
+        DestroyIcon(icon);
+        return Err("Unable to read pet care. Existing progress was preserved.");
+    }
     let restore_msg = RegisterWindowMessageW(wide("TaskbarCreated").as_ptr());
     edit(|s| {
         *s = State {
@@ -882,7 +1023,11 @@ unsafe fn open() -> Result<Handle, &'static str> {
             care,
             save_error,
             side,
-            size: 1,
+            size,
+            profile,
+            picker: profile.is_none(),
+            on_top: profile.is_some_and(|p| p.above),
+            stay: profile.is_some_and(|p| p.stay),
             ..State::default()
         }
     });
@@ -893,13 +1038,16 @@ unsafe fn open() -> Result<Handle, &'static str> {
     }
     edit(|s| s.ready = true);
     connect(h);
-    ShowWindow(h, SW_SHOWNOACTIVATE);
-    layer(h);
-    arm(h);
-    if !cfg!(test) {
-        if !save_error {
-            store_care();
+    if profile.is_none() {
+        panel::open(h);
+        if state().panel == 0 {
+            DestroyWindow(h);
+            return Err("Could not display your starter selection.");
         }
+    } else {
+        ShowWindow(h, SW_SHOWNOACTIVATE);
+        layer(h);
+        arm(h);
     }
     Ok(h)
 }

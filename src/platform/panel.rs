@@ -120,6 +120,155 @@ impl Paper {
             }
         }
     }
+    unsafe fn portrait(&self, kind: Species, x: i32, y: i32, mag: i32) {
+        let img = crate::sprite::render(Pose::Idle, kind);
+        for (j, row) in img.iter().enumerate() {
+            let mut start = 0;
+            while start < 48 {
+                let c = row[start];
+                let mut end = start + 1;
+                while end < 48 && row[end] == c {
+                    end += 1
+                }
+                if c != 0 {
+                    self.rect(
+                        x + start as i32 * mag,
+                        y + j as i32 * mag,
+                        (end - start) as i32 * mag,
+                        mag,
+                        0,
+                        c & 0xffffff,
+                    );
+                }
+                start = end;
+            }
+        }
+    }
+    unsafe fn detail(&self, s: State, k: Species) {
+        let nature = progress::nature(k);
+        self.rect(16, 53, 304, 101, 15, 0xffeed0);
+        self.portrait(k, 21, 54, 2);
+        self.text(127, 63, 182, 19, INK, true, false, k.name());
+        self.text(
+            127,
+            93,
+            182,
+            14,
+            GREEN,
+            true,
+            false,
+            &format!("{}  ·  {}", k.label(), nature.name),
+        );
+        self.text(
+            127,
+            119,
+            180,
+            13,
+            0x755538,
+            false,
+            false,
+            if s.profile.is_none() {
+                "Starter preview"
+            } else if s.profile.is_some_and(|p| p.main == k) {
+                "Main pet"
+            } else if s.profile.is_some_and(|p| p.allowed(k)) {
+                "Unlocked"
+            } else {
+                "Locked"
+            },
+        );
+        self.text(12, 155, 312, 13, INK, false, true, nature.description);
+        let mut button = String::new();
+        if s.save_error {
+            self.text(
+                12,
+                185,
+                312,
+                13,
+                0x963430,
+                true,
+                true,
+                "Save unavailable. Please try again.",
+            );
+            button = "Try again".into();
+        } else if let Some(p) = s.profile {
+            if let Some(q) = p.quest(k, progress::today()).filter(|q| !q.done()) {
+                self.text(12, 182, 312, 13, INK, true, true, q.help);
+                self.rect(24, 218, 288, 10, 5, 0xe6ded5);
+                if q.count > 0 {
+                    self.rect(24, 218, (288 * q.count / q.goal) as i32, 10, 5, GREEN);
+                }
+                self.text(
+                    12,
+                    232,
+                    312,
+                    14,
+                    GREEN,
+                    true,
+                    true,
+                    &format!(
+                        "{}  ·  {} / {} {}",
+                        p.main.name(),
+                        q.count,
+                        q.goal,
+                        q.name.to_lowercase()
+                    ),
+                );
+            } else {
+                if k == s.kind && s.care.bond >= progress::REVEAL_BOND {
+                    let (name, info) = progress::TRAITS[progress::secret(p.seed, k)];
+                    self.text(12, 177, 312, 14, GREEN, true, true, name);
+                    self.text(12, 197, 312, 13, INK, false, true, info);
+                } else {
+                    self.text(
+                        12,
+                        183,
+                        312,
+                        13,
+                        0x67566e,
+                        true,
+                        true,
+                        if k != s.kind {
+                            "Select this pet to see its trait."
+                        } else {
+                            "Hidden trait revealed at 35 bond."
+                        },
+                    );
+                }
+                button = if k == s.kind {
+                    "Back to care".into()
+                } else {
+                    format!("Switch to {}", k.name())
+                };
+            }
+        } else {
+            self.text(
+                10,
+                180,
+                316,
+                14,
+                INK,
+                true,
+                true,
+                "Your main pet is permanent.",
+            );
+            self.text(
+                10,
+                199,
+                316,
+                13,
+                INK,
+                false,
+                true,
+                "Earn the other five by completing quests.",
+            );
+            button = format!("Choose {} as my main pet", k.name());
+        }
+        if !button.is_empty() {
+            self.rect(18, 227, 300, 38, 13, GREEN);
+            self.text(18, 232, 300, 15, 0xffffff, true, true, &button);
+        }
+    }
     unsafe fn paint(&self, s: State) {
         if s.game.is_some() {
             self.rect(0, 0, WIDTH, 62, 18, INK);
@@ -141,89 +290,102 @@ impl Paper {
         }
         self.rect(0, 0, WIDTH, HEIGHT, 21, INK);
         self.rect(2, 2, WIDTH - 4, HEIGHT - 6, 19, PAPER);
-        self.text(
-            19,
-            9,
-            150,
-            22,
-            INK,
-            true,
-            false,
-            if s.picker {
-                "Pick a pet"
+        let first = s.profile.is_none();
+        if s.picker {
+            let title = if s.detail.is_some() {
+                "Pet profile"
+            } else if first {
+                "Choose your main pet"
             } else {
-                s.kind.name()
-            },
-        );
-        self.rect(152, 15, 122, 29, 14, 0xd4f1e2);
-        let label = format!("{}  ▾", s.kind.label());
-        self.text(
-            152,
-            17,
-            122,
-            14,
-            GREEN,
-            true,
-            true,
-            if s.picker { "Back" } else { &label },
-        );
+                "Pets & quests"
+            };
+            self.text(
+                18,
+                9,
+                if first { 265 } else { 162 },
+                20,
+                INK,
+                true,
+                false,
+                title,
+            );
+            if !first || s.detail.is_some() {
+                self.rect(198, 13, 76, 31, 15, 0xd4f1e2);
+                self.text(198, 16, 76, 14, GREEN, true, true, "Back");
+            }
+        } else {
+            self.text(18, 9, 104, 21, INK, true, false, s.kind.name());
+            self.rect(111, 13, 72, 31, 15, 0xeee6ff);
+            self.text(111, 16, 72, 14, 0x674aa3, true, true, "Traits");
+            self.rect(190, 13, 86, 31, 15, 0xd4f1e2);
+            self.text(190, 16, 86, 14, GREEN, true, true, "Pets  ▾");
+        }
         self.rect(288, 12, 34, 34, 17, 0xeee7dc);
         self.text(288, 12, 34, 22, INK, false, true, "×");
         if s.picker {
-            self.text(
-                19,
-                45,
-                301,
-                14,
-                0x66556a,
-                false,
-                false,
-                "Each friend keeps their own stats.",
-            );
-            for (i, kind) in Species::ALL.into_iter().enumerate() {
+            if let Some(k) = s.detail {
+                self.detail(s, k);
+                return;
+            }
+            let caption = if let Some(p) = s.profile {
+                format!("Complete quests with {} to earn pets.", p.main.name())
+            } else {
+                "Preview a pet before you choose.".into()
+            };
+            self.text(18, 44, 303, 13, 0x66556a, false, false, &caption);
+            let day = progress::today();
+            for (i, k) in Species::ALL.into_iter().enumerate() {
                 let x = 16 + i as i32 % 3 * 104;
-                let y = 76 + i as i32 / 3 * 98;
-                let active = kind == s.kind;
-                self.rect(x, y, 96, 90, 12, if active { GREEN } else { 0xe6ded5 });
+                let y = 72 + i as i32 / 3 * 99;
+                let active = !first && k == s.kind;
+                let locked = s.profile.is_some_and(|p| !p.allowed(k));
+                let caption = match s.profile {
+                    None => progress::nature(k).name.into(),
+                    Some(p) if p.main == k => "Main pet".into(),
+                    Some(p) if p.allowed(k) => {
+                        if active {
+                            "Active".into()
+                        } else {
+                            "Unlocked".into()
+                        }
+                    }
+                    Some(p) => {
+                        let q = p.quest(k, day).unwrap();
+                        format!("{} {}/{}", q.name, q.count, q.goal)
+                    }
+                };
+                self.rect(x, y, 96, 93, 12, if active { GREEN } else { 0xe6ded5 });
                 self.rect(
                     x + 2,
                     y + 2,
                     92,
-                    86,
+                    89,
                     10,
-                    if active { 0xd4f1e2 } else { 0xfff4de },
+                    if active {
+                        0xd4f1e2
+                    } else if locked {
+                        0xf1edf3
+                    } else {
+                        0xfff4de
+                    },
                 );
-                let img = crate::sprite::render(Pose::Idle, kind);
-                for (j, row) in img.iter().enumerate() {
-                    let mut start = 0;
-                    while start < 48 {
-                        let c = row[start];
-                        let mut end = start + 1;
-                        while end < 48 && row[end] == c {
-                            end += 1
-                        }
-                        if c != 0 {
-                            self.rect(
-                                x + 24 + start as i32,
-                                y + 8 + j as i32,
-                                (end - start) as i32,
-                                1,
-                                0,
-                                c & 0xffffff,
-                            )
-                        }
-                        start = end;
-                    }
+                self.portrait(k, x + 24, y + 3, 1);
+                if locked {
+                    self.rect(x + 77, y + 9, 10, 12, 5, 0x776381);
+                    self.rect(x + 79, y + 11, 6, 8, 3, 0xf1edf3);
+                    self.rect(x + 75, y + 15, 14, 10, 3, 0x776381);
+                    self.rect(x + 81, y + 18, 2, 4, 1, PAPER);
                 }
+                self.text(x, y + 48, 96, 14, INK, true, true, k.label());
                 self.text(
                     x,
-                    y + 57,
+                    y + 67,
                     96,
-                    14,
-                    if active { GREEN } else { INK },
+                    12,
+                    if locked { 0x6a5179 } else { GREEN },
                     true,
                     true,
-                    kind.label(),
+                    &caption,
                 );
             }
             return;
@@ -278,16 +440,31 @@ pub fn hit(x: i32, y: i32) -> u32 {
     if state().game.is_some() {
         return 0;
     }
-    if (148..278).contains(&x) && (10..50).contains(&y) {
-        return 25;
+    let s = state();
+    if (10..50).contains(&y) {
+        if !s.picker && (111..183).contains(&x) {
+            return 27;
+        }
+        if (190..278).contains(&x) && (s.profile.is_some() || s.detail.is_some() || !s.picker) {
+            return 25;
+        }
+    }
+    if let Some(k) = s.detail {
+        if (18..318).contains(&x)
+            && (227..266).contains(&y)
+            && s.profile.is_none_or(|p| p.allowed(k))
+        {
+            return 26;
+        }
+        return 0;
     }
     if state().picker {
         if (16..320).contains(&x)
-            && (76..264).contains(&y)
+            && (72..264).contains(&y)
             && (x - 16) % 104 < 96
-            && (y - 76) % 98 < 90
+            && (y - 72) % 99 < 93
         {
-            return 30 + ((x - 16) / 104 + (y - 76) / 98 * 3) as u32;
+            return 30 + ((x - 16) / 104 + (y - 72) / 99 * 3) as u32;
         }
         return 0;
     }
@@ -311,6 +488,14 @@ pub unsafe fn paint(h: Handle) {
         p.y - height - 6
     } else {
         (p.y + s.side + 6).min(r.bottom - height).max(r.top)
+    };
+    let (x, y) = if s.profile.is_none() {
+        (
+            r.left + (r.right - r.left - w).max(0) / 2,
+            r.top + (r.bottom - r.top - height).max(0) / 2,
+        )
+    } else {
+        (x, y)
     };
     let dc = CreateCompatibleDC(0);
     if dc == 0 {
@@ -344,7 +529,15 @@ pub unsafe fn paint(h: Handle) {
     }
     #[cfg(test)]
     if let Ok(folder) = std::env::var("TAMAGACHI_PREVIEW") {
-        let name = if s.game.is_some() {
+        let name = if s.detail.is_some() {
+            if s.profile.is_none() {
+                "confirm"
+            } else {
+                "traits"
+            }
+        } else if s.profile.is_none() {
+            "starter"
+        } else if s.game.is_some() {
             "fetch"
         } else if s.picker {
             "pets"
@@ -381,8 +574,7 @@ pub unsafe extern "system" fn proc(h: Handle, msg: u32, wp: usize, lp: isize) ->
             0
         }
         0x10 | RIGHT_UP => {
-            fetch::stop();
-            close();
+            command(state().owner, 20);
             0
         }
         _ => DefWindowProcW(h, msg, wp, lp),
@@ -441,10 +633,12 @@ pub unsafe fn close() {
     if !s.panel_open {
         return;
     }
+    KillTimer(s.owner, DISMISS);
     KillTimer(s.owner, REFRESH);
     ShowWindow(s.panel, 0);
     edit(|s| {
         s.picker = false;
+        s.detail = None;
         s.panel_open = false;
         s.note = ""
     });

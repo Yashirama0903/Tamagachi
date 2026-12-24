@@ -1,5 +1,5 @@
 //! Windows 11 ships SQLite. All SQL values written below are bounded integers.
-use crate::care::Care;
+use crate::{care::Care, progress::Profile};
 use std::{
     ffi::{c_char, c_void, CStr, CString},
     path::Path,
@@ -36,16 +36,16 @@ impl Sqlite {
         }
     }
 }
-unsafe extern "C" fn read(
+unsafe extern "C" fn read<const N: usize>(
     ctx: *mut c_void,
     n: i32,
     values: *const *const c_char,
     _: *const *const c_char,
 ) -> i32 {
-    if n != 6 {
+    if n != N as i32 {
         return 1;
     }
-    let mut numbers = [0u64; 6];
+    let mut numbers = [0u64; N];
     for (i, v) in numbers.iter_mut().enumerate() {
         let p = *values.add(i);
         if p.is_null() {
@@ -60,26 +60,73 @@ unsafe extern "C" fn read(
         };
         *v = number;
     }
-    let [a, b, c, d, e, t] = numbers;
-    if [a, b, c, d, e].iter().any(|v| *v > 100) {
-        return 1;
+    *(ctx as *mut Option<[u64; N]>) = Some(numbers);
+    0
+}
+#[cfg(test)]
+pub fn path() -> Option<std::path::PathBuf> {
+    Some(std::env::temp_dir().join(format!(
+        "tamagachi-ui-{}-{}.sqlite3",
+        std::process::id(),
+        unsafe { GetCurrentThreadId() }
+    )))
+}
+#[cfg(test)]
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetCurrentThreadId() -> u32;
+}
+#[cfg(not(test))]
+pub fn path() -> Option<std::path::PathBuf> {
+    let dir = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Tamagachi");
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir.join("care.sqlite3"))
+}
+const SCHEMA:&str="CREATE TABLE IF NOT EXISTS care(id INTEGER PRIMARY KEY,food INTEGER,mood INTEGER,energy INTEGER,bond INTEGER,health INTEGER,updated INTEGER);
+CREATE TABLE IF NOT EXISTS home_v1(id INTEGER PRIMARY KEY, starter INTEGER, active INTEGER, seed INTEGER, last_day INTEGER, streak INTEGER, best INTEGER, catches INTEGER, strokes INTEGER, meals INTEGER, bond INTEGER, size INTEGER, above INTEGER, stay INTEGER);
+CREATE TRIGGER IF NOT EXISTS keep_starter BEFORE UPDATE ON home_v1 WHEN NEW.starter != OLD.starter OR NEW.seed != OLD.seed BEGIN SELECT RAISE(ABORT,'Starter already chosen'); END;";
+
+pub fn access(path: &Path, slot: u8) -> Result<Option<Care>, ()> {
+    let Some([a, b, c, d, e, t]) = run::<6>(
+        path,
+        &format!("SELECT food,mood,energy,bond,health,updated FROM care WHERE id={slot};"),
+    )?
+    else {
+        return Ok(None);
+    };
+    if [a, b, c, d, e].iter().any(|n| *n > 100) {
+        return Err(());
     }
-    *(ctx as *mut Option<Care>) = Some(Care {
+    Ok(Some(Care {
         full: a as u8,
         mood: b as u8,
         energy: c as u8,
         bond: d as u8,
         health: e as u8,
         at: t,
-    });
-    0
+    }))
 }
-pub fn path() -> Option<std::path::PathBuf> {
-    let dir = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Tamagachi");
-    std::fs::create_dir_all(&dir).ok()?;
-    Some(dir.join("care.sqlite3"))
+pub fn profile(path: &Path) -> Result<Option<Profile>, ()> {
+    let Some(nums)=run::<13>(path,"SELECT starter,active,seed,last_day,streak,best,catches,strokes,meals,bond,size,above,stay FROM home_v1 WHERE id=1;")? else{return Ok(None)};
+    if nums.iter().any(|n| *n > u32::MAX as u64) {
+        return Err(());
+    }
+    Profile::decode(nums.map(|n| n as u32)).map(Some).ok_or(())
 }
-pub fn access(path: &Path, slot: u8, write: Option<Care>) -> Result<Option<Care>, ()> {
+pub fn store(path: &Path, p: Profile, c: Care) -> Result<(), ()> {
+    let values = p.numbers().map(|n| n.to_string()).join(",");
+    let slot = p.active as u8;
+    let stmt=format!("BEGIN IMMEDIATE;
+    INSERT OR REPLACE INTO care VALUES({slot},{},{},{},{},{},{});
+    INSERT INTO home_v1 VALUES(1,{values}) ON CONFLICT(id) DO UPDATE SET
+    starter=excluded.starter,active=excluded.active,seed=excluded.seed,last_day=excluded.last_day,
+    streak=excluded.streak,best=excluded.best,catches=excluded.catches,strokes=excluded.strokes,
+    meals=excluded.meals,bond=excluded.bond,size=excluded.size,above=excluded.above,stay=excluded.stay;
+    COMMIT;",c.full,c.mood,c.energy,c.bond,c.health,c.at);
+    run::<1>(path, &stmt).map(|_| ())
+}
+fn run<const N: usize>(path: &Path, query: &str) -> Result<Option<[u64; N]>, ()> {
+    let sql = CString::new(format!("{SCHEMA}{query}")).map_err(|_| ())?;
     use std::os::windows::ffi::OsStrExt;
     let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
     let library = unsafe {
@@ -108,21 +155,13 @@ pub fn access(path: &Path, slot: u8, write: Option<Care>) -> Result<Option<Care>
         }
         return Err(());
     }
-    let mut result = None::<Care>;
-    let cmd = match write {
-        Some(c) => format!(
-            "INSERT OR REPLACE INTO care VALUES({slot},{},{},{},{},{},{});",
-            c.full, c.mood, c.energy, c.bond, c.health, c.at
-        ),
-        None => format!("SELECT food,mood,energy,bond,health,updated FROM care WHERE id={slot};"),
-    };
-    let sql=CString::new(format!("CREATE TABLE IF NOT EXISTS care(id INTEGER PRIMARY KEY,food INTEGER,mood INTEGER,energy INTEGER,bond INTEGER,health INTEGER,updated INTEGER);{cmd}")).unwrap();
+    let mut result = None::<[u64; N]>;
     let status = unsafe {
         exec(
             db,
             sql.as_ptr(),
-            Some(read),
-            (&mut result as *mut Option<Care>).cast(),
+            Some(read::<N>),
+            (&mut result as *mut Option<[u64; N]>).cast(),
             null_mut(),
         )
     };
@@ -139,8 +178,23 @@ pub fn access(path: &Path, slot: u8, write: Option<Care>) -> Result<Option<Care>
 fn roundtrip() {
     let p = std::env::temp_dir().join(format!("tamagachi-test-{}.sqlite3", std::process::id()));
     let c = Care::default();
-    access(&p, 0, Some(c)).unwrap();
-    assert_eq!(access(&p, 0, None), Ok(Some(c)));
-    assert_eq!(access(&p, 1, None), Ok(None));
+    use crate::sprite::Species;
+    run::<1>(&p, "INSERT INTO care VALUES(1,22,33,44,55,66,77);").unwrap();
+    assert_eq!(profile(&p), Ok(None));
+    let first = Profile::new(Species::RedPanda, c);
+    store(&p, first, c).unwrap();
+    assert_eq!(profile(&p), Ok(Some(first)));
+    assert_eq!(access(&p, 0), Ok(Some(c)));
+    assert_eq!(access(&p, 1).unwrap().unwrap().full, 22);
+    let other = Profile::new(Species::Dragon, c);
+    assert!(store(&p, other, c).is_err());
+    assert_eq!(access(&p, 1).unwrap().unwrap().full, 22);
+    assert_eq!(profile(&p), Ok(Some(first)));
+    let mut next = first;
+    next.catches = 5;
+    next.switch(Species::Dragon);
+    store(&p, next, c).unwrap();
+    assert_eq!(profile(&p), Ok(Some(next)));
+    assert_eq!(access(&p, 1), Ok(Some(c)));
     std::fs::remove_file(p).unwrap();
 }

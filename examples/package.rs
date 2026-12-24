@@ -54,7 +54,7 @@ fn image(n: usize) -> Vec<u8> {
     data
 }
 fn main() -> io::Result<()> {
-    let out = Path::new("dist/v0.2.0");
+    let out = Path::new("dist/v0.3.0");
     fs::create_dir_all(out)?;
     let path = out.join("Tamagachi.exe");
     fs::copy("target/release/tamagachi.exe", &path)?;

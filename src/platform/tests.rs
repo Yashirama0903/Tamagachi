@@ -1,6 +1,8 @@
 use super::*;
 #[link(name = "user32")]
 extern "system" {
+    fn UnregisterClassW(class: *const u16, instance: Handle) -> i32;
+    fn GetMenuState(menu: Handle, id: u32, flags: u32) -> u32;
     fn WindowFromPoint(p: Point) -> Handle;
     fn GetWindowLongW(h: Handle, index: i32) -> i32;
     fn IsWindowVisible(h: Handle) -> i32;
@@ -33,8 +35,67 @@ fn negative_coordinates_and_small_work_area() {
 fn live_overlay() {
     unsafe {
         SetProcessDpiAwarenessContext(-4);
+        let database = crate::save::path().unwrap();
+        assert!(!database.exists());
         let before = GetForegroundWindow();
         let h = open().unwrap();
+        assert!(state().profile.is_none() && state().picker);
+        assert_ne!(IsWindowVisible(state().panel), 0);
+        assert_eq!(IsWindowVisible(h), 0);
+        let click = |x, y| {
+            let dpi = GetDpiForWindow(h);
+            panel::proc(
+                state().panel,
+                UP,
+                0,
+                ((scale(y, dpi) << 16) | scale(x, dpi)) as isize,
+            );
+        };
+        command(h, 10);
+        assert_eq!(state().care.full, 45);
+        click(162, 104);
+        assert_eq!(state().detail, Some(Species::Dragon));
+        click(224, 30);
+        assert!(state().profile.is_none());
+        click(51, 103);
+        click(180, 246);
+        assert_eq!(state().profile.unwrap().main, Species::RedPanda);
+        click(304, 23);
+        let popup = build_menu(state());
+        for id in [10, 11, 12, 13, 24, 25] {
+            assert_eq!(GetMenuState(popup, id, 0), 0);
+        }
+        DestroyMenu(popup);
+        let initial = pos(h);
+        let front = CreateWindowExW(
+            WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+            wide("BUTTON").as_ptr(),
+            wide("Tamagachi layer test").as_ptr(),
+            0x80000000,
+            initial.x,
+            initial.y,
+            state().side,
+            state().side,
+            0,
+            0,
+            GetModuleHandleW(null()),
+            null(),
+        );
+        assert_ne!(front, 0);
+        ShowWindow(front, SW_SHOWNOACTIVATE);
+        layer(h);
+        let mut below = front;
+        for _ in 0..4096 {
+            below = GetWindow(below, 2);
+            if below == h || below == 0 {
+                break;
+            }
+        }
+        let top = WindowFromPoint(center(initial, state().side));
+        println!("Test window {front}, hit {top}, pet {h}, lower neighbour {below}");
+        assert_ne!(top, h);
+        assert_eq!(below, h, "pet stays behind the test app");
+        DestroyWindow(front);
         let styles = GetWindowLongW(h, -20) as u32;
         assert_eq!(styles & 0x08080088, 0x08080080);
         assert_eq!(SIZES, [64, 96, 144]);
@@ -95,15 +156,6 @@ fn live_overlay() {
             }),
             card
         );
-        let click = |x, y| {
-            let dpi = GetDpiForWindow(h);
-            panel::proc(
-                card,
-                UP,
-                0,
-                ((scale(y, dpi) << 16) | scale(x, dpi)) as isize,
-            );
-        };
         click(50, 220);
         assert_eq!(state().care.full, 79);
         assert_eq!(state().pose, Pose::Eat(0, false));
@@ -124,18 +176,33 @@ fn live_overlay() {
         click(282, 220);
         assert_eq!(state().pose, Pose::Nap(0));
         assert_eq!(state().care.energy, 100);
-        let pip = state().care;
         click(214, 30);
         assert!(state().picker);
-        for i in 1..6 {
-            click(64 + (i % 3) * 104, 110 + (i / 3) * 98);
-            assert_eq!(state().kind, Species::ALL[i as usize]);
-            assert_eq!(state().care.full, 45);
-            click(50, 220);
-            assert_eq!(state().care.full, 79);
-            click(214, 30);
+        click(162, 104);
+        click(149, 244);
+        command(h, 26);
+        assert_eq!(state().kind, Species::RedPanda);
+        assert!(state().picker);
+        click(224, 30);
+        click(224, 30);
+        for _ in 0..4 {
+            act(h, Action::Fetch);
         }
+        let pip = state().care;
+        assert_eq!(crate::save::profile(&database).unwrap(), state().profile);
+        click(214, 30);
+        click(160, 108);
+        click(150, 245);
+        assert_eq!(state().kind, Species::Dragon);
+        assert_eq!(state().profile.unwrap().main, Species::RedPanda);
+        assert_eq!(state().care.full, 45);
+        click(50, 220);
+        click(214, 30);
         click(64, 110);
+        click(156, 245);
+        click(145, 30);
+        assert_eq!(state().detail, Some(Species::RedPanda));
+        click(156, 245);
         assert_eq!(state().kind, Species::RedPanda);
         assert_eq!(state().care, pip);
         click(300, 30);
@@ -151,7 +218,7 @@ fn live_overlay() {
                 },
             );
         }
-        assert_eq!(state().care.bond, bond + 2);
+        assert_eq!(state().care.bond, bond + 4);
         command(h, 2);
         assert!(state().paused);
         command(h, 1);
@@ -191,8 +258,29 @@ fn live_overlay() {
         }
         command(h, 15);
         assert_eq!(GetWindowLongW(h, -20) & 8, 0);
+        let last = state();
         command(h, 7);
         assert_eq!(IsWindow(h), 0);
+        assert_ne!(
+            UnregisterClassW(wide(CLASS).as_ptr(), GetModuleHandleW(null())),
+            0
+        );
+        edit(|s| *s = State::default());
+        let again = open().unwrap();
+        assert_eq!(state().profile, last.profile);
+        assert_eq!(state().care, last.care);
+        assert!(!state().picker && !state().panel_open);
+        assert_eq!(state().profile.unwrap().main, Species::RedPanda);
+        assert!(state().profile.unwrap().allowed(Species::Dragon));
+        command(again, 7);
+        if let Ok(folder) = std::env::var("TAMAGACHI_PREVIEW") {
+            std::fs::copy(
+                &database,
+                std::path::Path::new(&folder).join("test-care.sqlite3"),
+            )
+            .unwrap();
+        }
+        std::fs::remove_file(database).unwrap();
     }
 }
 
@@ -202,6 +290,9 @@ fn live_overlay() {
 fn desktop_tray() {
     unsafe {
         let h = open().unwrap();
+        command(h, 30);
+        command(h, 26);
+        panel::close();
         let registered = state().tray;
         if registered {
             command(h, 1);
@@ -210,6 +301,7 @@ fn desktop_tray() {
             assert_ne!(IsWindowVisible(h), 0);
         }
         command(h, 7);
+        std::fs::remove_file(crate::save::path().unwrap()).unwrap();
         assert!(registered, "Shell did not accept tray icon");
     }
 }
