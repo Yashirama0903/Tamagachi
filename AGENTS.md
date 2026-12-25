@@ -1,6 +1,6 @@
 # Tamagachi
 
-Keep the project backed up in the private GitHub repository Yashirama0903/Tamagachi.
+Keep the project backed up in the public GitHub repository Yashirama0903/Tamagachi.
 
 - Read docs/tamagotchi-codex-spec.md before implementing a milestone.
 - Check the current branch, upstream and working tree before editing. Preserve unrelated work.

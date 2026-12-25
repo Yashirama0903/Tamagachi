@@ -4,7 +4,7 @@ An offline desktop companion for Windows 11 x64. The portable app uses Rust, Win
 
 ## Start with one pet
 
-Exit any older build by right-clicking the pet and choosing **Exit Tamagachi**. Extract the v0.6.0 ZIP and open **Tamagachi.exe**. This preview build is unsigned.
+Exit any older build by right-clicking the pet and choosing **Exit Tamagachi**. Extract the v0.7.0 ZIP and open **Tamagachi.exe**. This preview build is unsigned.
 
 Pick a portrait to preview a pet. Use **Back** to look around. Choose **Name pet (optional)** to set a nickname. You can also click your pet and choose **Rename** later. Leave the box empty and save to restore the original name. The green confirmation button locks in your permanent main pet. You can switch to earned friends later. Only the main pet advances quests.
 
@@ -26,11 +26,11 @@ Each pet also has a hidden trait assigned when the profile is created. Its effec
 - Drag to move it. Right-click for **Size and movement** to keep it in place, pause, reset, or keep it above apps. Small, Medium and Large are 64, 96 and 144 logical pixels, adjusted for display scaling.
 - Click the pet to see its stats. Rub it with your pointer to build bond.
 - Click or right-click the pet icon beside the clock, including in the hidden icons area, to feed, play or check quests. Right-clicking the pet gives the same menu. Windows controls tray placement. Hiding is disabled if the tray is unavailable.
-- Choose **Play fetch** or **Play**. Drag and hold the ball still, then release to place it. Flick to send it farther. Your pet runs to the landing spot and carries the ball back. The game uses the current monitor and leaves the taskbar clear. Blocked throws land in nearby reachable space. Right-click the ball or leave it idle for 15 seconds to finish. Starting fetch resumes motion and temporarily brings the pet forward.
+- Choose **Play fetch** or **Play**. Drag and hold the ball still, then release to place it. Flick to send it farther. The plain red ball from v0.3 keeps its original appearance throughout the throw. Your pet runs to the landing spot and carries the ball back. The game uses the current monitor and leaves the taskbar clear. Blocked throws land in nearby reachable space. Right-click the ball or leave it idle for 15 seconds to finish. Starting fetch resumes motion and temporarily brings the pet forward.
 
 ## Pomodoro
 
-Click the pet and choose **Pomodoro timer** or use the tray. Set focus from 1 to 99 minutes and breaks from 1 to 60. The starting values are 25 and 5 minutes. Start focus to see your pet hold a clock on the desktop. Click the pet and its countdown for pause, resume or stop. Length changes apply to the next session.
+Click the pet and choose **Pomodoro timer** or use the tray. Choose a focus and break preset (15/5, 25/5 or 50/10 minutes) or use the minus and plus buttons. Set focus from 1 to 99 minutes and breaks from 1 to 60. The starting values are 25 and 5 minutes. Start focus to see your pet hold a clock on the desktop. Click the pet and its countdown for pause, resume or stop. The ring shows how much time is left. Mint indicates focus and gold indicates a break. The back arrow returns to care without stopping the timer. Length changes apply to the next session.
 
 When time runs out your pet peeks over the lower edge of the active screen and climbs into view. It holds up 00:00 as the reminder opens. Click the climbing pet to skip to the reminder. Pause motion skips the animation too. Responding to the reminder returns the pet to its desktop spot. Start a break or another focus block, snooze five minutes or dismiss. Windows controls what can appear over an exclusive full-screen game. The reminder uses a desktop overlay and needs no browser access. The timer remembers its deadline across sleep and relaunch. Leave the app running to see alerts as they happen.
 
@@ -77,4 +77,4 @@ cargo build --release --locked
 cargo run --example package --locked
 ```
 
-The icon packager creates `dist/v0.6.0/Tamagachi.exe`. See [v0.6.0 verification](docs/v0.6.0.md), [v0.5.0 verification](docs/v0.5.0.md), [v0.4.0 verification](docs/v0.4.0.md), [v0.3.0 verification](docs/v0.3.0.md), [v0.2.0 checks](docs/v0.2.0.md), [original overlay](docs/phase-1.md) and the [project specification](docs/tamagotchi-codex-spec.md). Future milestones include genetics and parkour.
+The icon packager creates `dist/v0.7.0/Tamagachi.exe`. See [v0.7.0 verification](docs/v0.7.0.md), [v0.6.0 verification](docs/v0.6.0.md), [v0.5.0 verification](docs/v0.5.0.md), [v0.4.0 verification](docs/v0.4.0.md), [v0.3.0 verification](docs/v0.3.0.md), [v0.2.0 checks](docs/v0.2.0.md), [original overlay](docs/phase-1.md) and the [project specification](docs/tamagotchi-codex-spec.md). Future milestones include genetics and parkour.

@@ -698,7 +698,7 @@ unsafe fn command(h: Handle, id: u32) {
             return;
         }
     }
-    if state().page != Page::Care && !matches!(id, 40..=50 | 20) {
+    if state().page != Page::Care && !matches!(id, 40..=53 | 20) {
         panel::close();
     }
     if id != 0 {
@@ -711,7 +711,7 @@ unsafe fn command(h: Handle, id: u32) {
             biome::toggle();
             return;
         }
-        40..=50 => {
+        40..=53 => {
             focus::control(h, id);
             return;
         }

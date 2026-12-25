@@ -1,5 +1,22 @@
 //! Compact non-activating care panel. Drawing and hit tests share 96 DPI coordinates.
 use super::*;
+mod cards;
+pub(super) use cards::PRESETS;
+thread_local! {static HOVER:Cell<u32>=const {Cell::new(0)};}
+fn hover() -> u32 {
+    HOVER.with(Cell::get)
+}
+#[repr(C)]
+struct Tracking {
+    size: u32,
+    flags: u32,
+    hwnd: Handle,
+    time: u32,
+}
+#[link(name = "user32")]
+extern "system" {
+    fn TrackMouseEvent(track: *mut Tracking) -> i32;
+}
 use std::ffi::c_void;
 pub const WIDTH: i32 = 336;
 pub const HEIGHT: i32 = 284;
@@ -306,100 +323,7 @@ impl Paper {
         self.rect(2, 2, WIDTH - 4, h - 6, 18, PAPER);
         self.rect(288, 12, 34, 34, 17, 0xeee7dc);
         self.text(288, 12, 34, 22, INK, false, true, "×");
-        let c = s.clock;
         match s.page {
-            Page::Timer => {
-                self.text(18, 10, 230, 20, INK, true, false, "Pomodoro");
-                let label = if c.active() {
-                    c.label()
-                } else {
-                    format!("Focus   {:02}:00", c.study)
-                };
-                self.rect(
-                    16,
-                    56,
-                    304,
-                    62,
-                    15,
-                    if c.relax { 0xffeac4 } else { 0xd4f1e2 },
-                );
-                self.text(16, 64, 304, 31, GREEN, true, true, &label);
-                for (y, name, n) in [(130, "Focus", c.study), (175, "Break", c.rest)] {
-                    self.text(22, y + 4, 88, 16, INK, true, false, name);
-                    self.button(121, y, 41, "−", false);
-                    self.text(162, y + 5, 115, 15, INK, true, true, &format!("{n} min"));
-                    self.button(277, y, 41, "+", false);
-                }
-                self.text(
-                    16,
-                    216,
-                    304,
-                    13,
-                    0x695870,
-                    false,
-                    true,
-                    if c.active() {
-                        "Changes apply to the next session."
-                    } else {
-                        "I’ll hold the timer on your desktop."
-                    },
-                );
-                self.button(
-                    16,
-                    249,
-                    178,
-                    if c.paused > 0 {
-                        "Resume"
-                    } else if c.active() {
-                        "Pause"
-                    } else {
-                        "Start focus"
-                    },
-                    true,
-                );
-                self.button(
-                    202,
-                    249,
-                    118,
-                    if c.active() { "Stop" } else { "Start break" },
-                    false,
-                );
-            }
-            Page::Alarm => {
-                self.text(
-                    18,
-                    11,
-                    264,
-                    20,
-                    GREEN,
-                    true,
-                    false,
-                    if c.relax {
-                        "Break complete!"
-                    } else {
-                        "Time for a break!"
-                    },
-                );
-                let msg = if c.relax {
-                    format!("Ready to focus for {} minutes?", c.study)
-                } else {
-                    format!("Stretch with me for {} minutes?", c.rest)
-                };
-                self.text(18, 46, 300, 15, INK, false, false, &msg);
-                self.button(
-                    14,
-                    85,
-                    122,
-                    if c.relax {
-                        "Start focus"
-                    } else {
-                        "Start break"
-                    },
-                    true,
-                );
-                self.button(142, 85, 100, "Snooze 5m", false);
-                self.button(248, 85, 75, "Dismiss", false);
-            }
             Page::Ask(id) => {
                 let (title, label) = match id {
                     10 => (
@@ -420,7 +344,11 @@ impl Paper {
             _ => {}
         }
     }
-    unsafe fn paint(&self, s: State) {
+    unsafe fn paint(&self, s: State, pixels: &mut [u32]) {
+        if cards::height(s).is_some() {
+            self.cards(s, pixels);
+            return;
+        }
         if s.page != Page::Care {
             self.special(s);
             return;
@@ -469,39 +397,6 @@ impl Paper {
                 self.rect(198, 13, 76, 31, 15, 0xd4f1e2);
                 self.text(198, 16, 76, 14, GREEN, true, true, "Back");
             }
-        } else {
-            self.text(16, 9, 90, 21, INK, true, false, &names::label(s.kind));
-            let clock_label = s.clock.label();
-            self.button(
-                16,
-                319,
-                167,
-                if s.clock.active() {
-                    &clock_label
-                } else {
-                    "Pomodoro timer"
-                },
-                false,
-            );
-            self.button(
-                191,
-                319,
-                129,
-                if biome::bounds().is_some() {
-                    "Hide biome"
-                } else {
-                    "Show biome"
-                },
-                false,
-            );
-            self.rect(16, 274, 188, 36, 14, GREEN);
-            self.text(16, 279, 188, 15, 0xffffff, true, true, "Roam now");
-            self.rect(213, 274, 107, 36, 14, 0xeee7dc);
-            self.text(213, 279, 107, 15, INK, true, true, "Rename");
-            self.rect(111, 13, 72, 31, 15, 0xeee6ff);
-            self.text(111, 16, 72, 14, 0x674aa3, true, true, "Traits");
-            self.rect(190, 13, 86, 31, 15, 0xd4f1e2);
-            self.text(190, 16, 86, 14, GREEN, true, true, "Pets  ▾");
         }
         self.rect(288, 12, 34, 34, 17, 0xeee7dc);
         self.text(288, 12, 34, 22, INK, false, true, "×");
@@ -573,96 +468,24 @@ impl Paper {
             }
             return;
         }
-        let hint = if s.save_error {
-            "Save unavailable · session only"
-        } else if s.note.is_empty() {
-            s.care.hint()
-        } else {
-            s.note
-        };
-        self.text(20, 45, 300, 14, 0x66556a, false, false, hint);
-        let c = s.care;
-        for (i, (label, num, color)) in [
-            ("Fullness", c.full, 0xf18b36),
-            ("Mood", c.mood, 0xe65378),
-            ("Energy", c.energy, 0x9570d7),
-            ("Health", c.health, 0x25a28e),
-            ("Bond", c.bond, 0x5984cb),
-        ]
-        .iter()
-        .enumerate()
-        {
-            let y = 72 + 23 * i as i32;
-            self.text(20, y, 73, 14, INK, true, false, label);
-            self.rect(96, y + 7, 179, 10, 5, 0xeae2d9);
-            if *num != 0 {
-                self.rect(96, y + 7, (179 * (*num as i32) / 100).max(3), 10, 5, *color)
-            }
-            self.text(279, y, 40, 14, INK, true, true, &num.to_string());
-        }
-        for (i, (label, color)) in [
-            ("Meal", 0xffffdfaa),
-            ("Treat", 0xffffd5db),
-            ("Play", 0xffc3f0df),
-            ("Nap", 0xffeee6ff),
-        ]
-        .iter()
-        .enumerate()
-        {
-            let x = 16 + i as i32 * 78;
-            self.rect(x, 197, 70, 68, 13, color & 0xffffff);
-            self.icon(x + 35, 218, i);
-            self.text(x, 234, 70, 15, INK, true, true, label);
-        }
     }
 }
 fn page_height(s: State) -> i32 {
-    match s.page {
-        Page::Timer => 304,
-        Page::Alarm => 139,
+    cards::height(s).unwrap_or(match s.page {
         Page::Ask(_) => 109,
         Page::Care if s.game.is_some() => 62,
-        Page::Care if s.picker => HEIGHT,
-        Page::Care => 374,
-    }
+        _ => HEIGHT,
+    })
 }
 pub fn hit(x: i32, y: i32) -> u32 {
+    let s = state();
+    if cards::height(s).is_some() {
+        return cards::hit(s, x, y);
+    }
     if (284..327).contains(&x) && (8..50).contains(&y) {
         return 20;
     }
-    let c = state().clock;
-    match state().page {
-        Page::Timer => {
-            return match (x, y) {
-                (121..=162, 130..=166) => 41,
-                (277..=318, 130..=166) => 42,
-                (121..=162, 175..=211) => 43,
-                (277..=318, 175..=211) => 44,
-                (16..=194, 249..=285) => 45,
-                (202..=320, 249..=285) => {
-                    if c.active() {
-                        46
-                    } else {
-                        47
-                    }
-                }
-                _ => 0,
-            }
-        }
-        Page::Alarm => {
-            return match (x, y) {
-                (14..=136, 85..=121) => {
-                    if c.relax {
-                        49
-                    } else {
-                        47
-                    }
-                }
-                (142..=242, 85..=121) => 48,
-                (248..=323, 85..=121) => 46,
-                _ => 0,
-            }
-        }
+    match s.page {
         Page::Ask(id) => {
             return match (x, y) {
                 (16..=194, 55..=91) => id,
@@ -670,19 +493,16 @@ pub fn hit(x: i32, y: i32) -> u32 {
                 _ => 0,
             }
         }
-        Page::Care => {}
+        _ => {}
     }
     if state().game.is_some() {
         return 0;
     }
-    let s = state();
-    if (10..50).contains(&y) {
-        if !s.picker && (111..183).contains(&x) {
-            return 27;
-        }
-        if (190..278).contains(&x) && (s.profile.is_some() || s.detail.is_some() || !s.picker) {
-            return 25;
-        }
+    if (10..50).contains(&y)
+        && (190..278).contains(&x)
+        && (s.profile.is_some() || s.detail.is_some())
+    {
+        return 25;
     }
     if let Some(k) = s.detail {
         if (123..276).contains(&x)
@@ -708,25 +528,6 @@ pub fn hit(x: i32, y: i32) -> u32 {
             return 30 + ((x - 16) / 104 + (y - 72) / 99 * 3) as u32;
         }
         return 0;
-    }
-    if (319..355).contains(&y) && (16..320).contains(&x) {
-        return if x <= 183 {
-            40
-        } else if x >= 191 {
-            60
-        } else {
-            0
-        };
-    }
-    if (274..311).contains(&y) {
-        return match x {
-            16..=204 => 18,
-            213..=320 => 28,
-            _ => 0,
-        };
-    }
-    if (197..265).contains(&y) && (16..320).contains(&x) && (x - 16) % 78 < 70 {
-        return 10 + ((x - 16) / 78) as u32;
     }
     0
 }
@@ -914,7 +715,10 @@ pub unsafe fn paint(h: Handle) {
     SelectObject(dc, GetStockObject(8));
     SetBkMode(dc, 1);
     std::ptr::write_bytes(bits, 0, (w * height) as usize);
-    Paper { dc, dpi }.paint(s);
+    Paper { dc, dpi }.paint(
+        s,
+        std::slice::from_raw_parts_mut(bits, (w * height) as usize),
+    );
     GdiFlush();
     for c in std::slice::from_raw_parts_mut(bits, (w * height) as usize) {
         if *c != 0 {
@@ -924,7 +728,13 @@ pub unsafe fn paint(h: Handle) {
     #[cfg(test)]
     if let Ok(folder) = std::env::var("TAMAGACHI_PREVIEW") {
         let name = if s.page == Page::Timer {
-            "timer"
+            if s.clock.paused > 0 {
+                "paused"
+            } else if s.clock.active() {
+                "running"
+            } else {
+                "timer"
+            }
         } else if s.page == Page::Alarm {
             "alarm"
         } else if matches!(s.page, Page::Ask(_)) {
@@ -965,12 +775,33 @@ pub unsafe fn paint(h: Handle) {
 pub unsafe extern "system" fn proc(h: Handle, msg: u32, wp: usize, lp: isize) -> isize {
     match msg {
         0x21 => 3,
-        UP => {
+        UP | 0x200 => {
             let s = state();
             let dpi = GetDpiForWindow(s.owner).max(96) as i32;
             let x = (lp as i16 as i32) * 96 / dpi;
             let y = ((lp >> 16) as i16 as i32) * 96 / dpi;
-            command(s.owner, hit(x, y));
+            let id = hit(x, y);
+            if msg == UP {
+                HOVER.with(|v| v.set(0));
+                command(s.owner, id);
+            } else {
+                SetCursor(LoadCursorW(0, if id == 0 { 32512 } else { 32649 }));
+                if cards::height(s).is_some() && HOVER.with(|v| v.replace(id)) != id {
+                    TrackMouseEvent(&mut Tracking {
+                        size: size_of::<Tracking>() as u32,
+                        flags: 2,
+                        hwnd: h,
+                        time: 0,
+                    });
+                    paint(s.owner);
+                }
+            }
+            0
+        }
+        0x2a3 => {
+            if HOVER.with(|v| v.replace(0)) != 0 {
+                paint(state().owner);
+            }
             0
         }
         0x10 | RIGHT_UP => {
@@ -1046,6 +877,7 @@ pub unsafe fn close() {
     }
     KillTimer(s.owner, DISMISS);
     KillTimer(s.owner, REFRESH);
+    HOVER.with(|v| v.set(0));
     ShowWindow(s.panel, 0);
     edit(|s| {
         s.picker = false;
@@ -1055,15 +887,4 @@ pub unsafe fn close() {
         s.note = ""
     });
     layer(s.owner);
-}
-#[test]
-fn controls() {
-    assert_eq!(hit(50, 290), 18);
-    assert_eq!(hit(265, 295), 28);
-    assert_eq!(hit(50, 214), 10);
-    assert_eq!(hit(132, 224), 11);
-    assert_eq!(hit(209, 220), 12);
-    assert_eq!(hit(287, 232), 13);
-    assert_eq!(hit(306, 24), 20);
-    assert_eq!(hit(89, 240), 0)
 }

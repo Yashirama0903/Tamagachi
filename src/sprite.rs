@@ -590,11 +590,18 @@ pub fn render(pose: Pose, kind: Species) -> Frame {
             }
         }
         Pose::Clock(seconds, relax) => {
-            // Backlit timer in the front paws.
-            let light = if relax { 0xffffdf8b } else { 0xff96f9db };
-            c.block(1, 32, 38, 15, INK);
-            c.block(2, 33, 36, 13, light);
-            c.block(3, 34, 34, 11, 0xff203446);
+            // A stepped bezel, inset dark face and unobstructed 3x5 digits.
+            let light = if relax { 0xffffd38a } else { 0xff81eed3 };
+            for (x, y, w, h, color) in [
+                (2, 31, 36, 17, INK),
+                (0, 33, 40, 13, INK),
+                (2, 32, 36, 15, light),
+                (1, 33, 38, 13, light),
+                (3, 33, 34, 13, 0xff151c30),
+                (2, 34, 36, 11, 0xff151c30),
+            ] {
+                c.block(x, y, w, h, color);
+            }
             let digits = [
                 0x7b6f, 0x2492, 0x73e7, 0x73cf, 0x5bc9, 0x79cf, 0x79ef, 0x7249, 0x7bef, 0x7bcf,
             ];
@@ -618,9 +625,9 @@ pub fn render(pose: Pose, kind: Species) -> Frame {
             for y in [37, 41] {
                 c.block(19, y, 2, 2, light);
             }
-            for x in [3, 37] {
-                c.dot(x, 35, 3, INK);
-                c.dot(x, 35, 2, palette[1]);
+            for x in [2, 38] {
+                c.dot(x, 34, 2, INK);
+                c.dot(x, 34, 1, palette[1]);
             }
         }
         Pose::Eat(i, treat) => {

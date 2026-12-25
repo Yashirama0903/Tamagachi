@@ -162,16 +162,16 @@ fn live_overlay() {
             }),
             card
         );
-        click(50, 220);
+        click(50, 266);
         assert_eq!(state().care.full, 79);
         assert_eq!(state().pose, Pose::Eat(0, false));
         for _ in 0..9 {
             animate(h)
         }
-        click(125, 220);
+        click(125, 266);
         assert_eq!(state().care.full, 91);
         assert_eq!(state().pose, Pose::Eat(0, true));
-        click(211, 220);
+        click(211, 266);
         assert!(state().game.is_some());
         assert_ne!(state().ball, 0);
         fetch::simulate(h);
@@ -179,10 +179,10 @@ fn live_overlay() {
         assert!(!state().panel_open);
         command(h, 24);
         assert!(state().game.is_none());
-        click(282, 220);
+        click(282, 266);
         assert_eq!(state().pose, Pose::Nap(0));
         assert_eq!(state().care.energy, 100);
-        click(214, 30);
+        click(121, 79);
         assert!(state().picker);
         click(162, 104);
         click(149, 244);
@@ -196,17 +196,17 @@ fn live_overlay() {
         }
         let pip = state().care;
         assert_eq!(crate::save::profile(&database).unwrap(), state().profile);
-        click(214, 30);
+        click(121, 79);
         click(160, 108);
         click(150, 245);
         assert_eq!(state().kind, Species::Dragon);
         assert_eq!(state().profile.unwrap().main, Species::RedPanda);
         assert_eq!(state().care.full, 45);
-        click(50, 220);
-        click(214, 30);
+        click(50, 266);
+        click(121, 79);
         click(64, 110);
         click(156, 245);
-        click(145, 30);
+        click(46, 79);
         assert_eq!(state().detail, Some(Species::RedPanda));
         click(156, 245);
         assert_eq!(state().kind, Species::RedPanda);
@@ -258,7 +258,7 @@ fn live_overlay() {
         }
         let start = pos(h);
         command(h, 24);
-        click(118, 293);
+        click(118, 335);
         assert!(matches!(state().pose, Pose::Trot(..)));
         animate(h);
         if (cursor().x - center(start, state().side).x).abs() > state().side {
@@ -267,13 +267,26 @@ fn live_overlay() {
         command(h, 15);
         assert_eq!(GetWindowLongW(h, -20) & 8, 0);
         command(h, 24);
-        click(74, 334);
+        click(74, 380);
         assert_eq!(state().page, Page::Timer);
-        click(292, 141);
+        click(254, 236);
+        assert_eq!(state().clock.study, 50);
+        click(163, 236);
+        click(292, 279);
         assert_eq!(state().clock.study, 26);
-        click(98, 259);
+        click(98, 376);
         assert!(matches!(state().pose, Pose::Clock(1559..=1560, false)));
         assert_eq!(GetWindowLongW(h, -20) & 8, 0);
+        command(h, 40);
+        click(78, 375);
+        assert!(state().clock.paused > 0);
+        click(296, 282);
+        assert_eq!(state().clock.duration, 26 * 60);
+        click(29, 28);
+        assert_eq!(state().page, Page::Care);
+        click(72, 380);
+        click(78, 375);
+        assert!(state().clock.deadline > now());
         let home = pos(h);
         let fg = GetForegroundWindow();
         edit(|s| s.clock.deadline = now() - 1);
@@ -300,7 +313,7 @@ fn live_overlay() {
         assert_eq!(pos(h), home);
         assert_eq!(GetWindowLongW(h, -20) & 8, 0);
         command(h, 40);
-        click(260, 262);
+        click(260, 376);
         assert!(!state().clock.active());
         let food = state().care.full;
         edit(|s| s.care.full = 16);
@@ -310,7 +323,7 @@ fn live_overlay() {
         click(270, 67);
         edit(|s| s.care.full = food);
         command(h, 24);
-        click(244, 333);
+        click(244, 382);
         biome::exercise();
         assert_eq!(state().kind, Species::RedPanda);
         let last = state();
@@ -332,6 +345,24 @@ fn live_overlay() {
         assert!(!state().picker && !state().panel_open);
         assert_eq!(state().profile.unwrap().main, Species::RedPanda);
         assert!(state().profile.unwrap().allowed(Species::Dragon));
+        if std::env::var_os("TAMAGACHI_PREVIEW").is_some() {
+            // Render a representative care card and default clock from the same UI.
+            let original = state();
+            edit(|s| {
+                s.kind = Species::Panda;
+                s.care.full = 91;
+                s.care.energy = 55;
+                s.care.bond = 59;
+                s.care.mood = 100;
+                s.care.health = 100;
+                s.clock = focus::Clock::default();
+            });
+            panel::open(again);
+            edit(|s| s.page = Page::Timer);
+            panel::paint(again);
+            panel::close();
+            edit(|s| *s = original);
+        }
         command(again, 7);
         if let Ok(folder) = std::env::var("TAMAGACHI_PREVIEW") {
             crate::save::run::<1>(&database, "UPDATE meadow SET visible=1 WHERE id=1").unwrap();

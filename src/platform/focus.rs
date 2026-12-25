@@ -3,6 +3,8 @@ use super::*;
 use crate::save::{path, run};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Clock {
+    // Preserve the running session's length when editing the next one.
+    pub duration: u64,
     pub study: u64,
     pub rest: u64,
     pub relax: bool,
@@ -13,6 +15,7 @@ pub(super) struct Clock {
 impl Default for Clock {
     fn default() -> Self {
         Self {
+            duration: 0,
             study: 25,
             rest: 5,
             relax: false,
@@ -26,14 +29,15 @@ impl Clock {
     pub fn load() -> Self {
         path()
             .and_then(|p| {
-                run::<6>(
+                run::<7>(
                     &p,
-                    "SELECT study,rest,relax,deadline,paused,quiet FROM focus WHERE id=1",
+                    "SELECT study,rest,relax,deadline,paused,quiet,COALESCE((SELECT seconds FROM focus_duration WHERE id=1),60*CASE WHEN relax THEN rest ELSE study END) FROM focus WHERE id=1",
                 )
                 .ok()
                 .flatten()
             })
-            .map(|[a, b, c, d, e, f]| Self {
+            .map(|[a, b, c, d, e, f, g]| Self {
+                duration: g.min(5940),
                 study: a.clamp(1, 99),
                 rest: b.clamp(1, 60),
                 relax: c != 0,
@@ -45,8 +49,8 @@ impl Clock {
     }
     fn store(self) {
         let sql = format!(
-            "INSERT OR REPLACE INTO focus VALUES(1,{},{},{},{},{},{});",
-            self.study, self.rest, self.relax as u8, self.deadline, self.paused, self.quiet as u8
+            "BEGIN;INSERT OR REPLACE INTO focus VALUES(1,{},{},{},{},{},{}); INSERT OR REPLACE INTO focus_duration VALUES(1,{}); COMMIT;",
+            self.study, self.rest, self.relax as u8, self.deadline, self.paused, self.quiet as u8,self.duration
         );
         if path().is_none_or(|p| run::<1>(&p, &sql).is_err()) {
             edit(|s| s.save_error = true)
@@ -93,19 +97,25 @@ impl Clock {
             }
             45 | 47 | 49 => {
                 self.relax = id == 47;
-                self.deadline = t + 60 * if self.relax { self.rest } else { self.study };
+                self.duration = 60 * if self.relax { self.rest } else { self.study };
+                self.deadline = t + self.duration;
                 self.paused = 0;
             }
             46 => {
+                self.duration = 0;
                 self.deadline = 0;
                 self.relax = false;
                 self.paused = 0;
             }
             48 => {
-                self.deadline = t + 300;
+                self.duration = 300;
+                self.deadline = t + self.duration;
                 self.paused = 0;
             }
             50 => self.quiet = !self.quiet,
+            51..=53 if !self.active() => {
+                (self.study, self.rest) = panel::PRESETS[(id - 51) as usize]
+            }
             _ => {}
         }
     }
@@ -248,7 +258,7 @@ pub(super) unsafe fn control(h: Handle, id: u32) {
     c.event(id, now());
     c.store();
     edit(|s| s.clock = c);
-    if matches!(id, 41..=44 | 50) {
+    if matches!(id, 41..=44 | 50..=53) {
         panel::paint(h);
         return;
     }
@@ -259,7 +269,9 @@ pub(super) unsafe fn control(h: Handle, id: u32) {
     if c.active() {
         SetTimer(h, CLOCK, 1000, 0);
         tick(h);
-        panel::paint(h);
+        if c.paused > 0 {
+            panel::paint(h);
+        }
     } else {
         KillTimer(h, CLOCK);
         pose(h, Pose::Idle);
@@ -287,15 +299,34 @@ pub(super) unsafe fn tick(h: Handle) {
         if !s.hidden && s.game.is_none() {
             pose(h, Pose::Clock(remain as u16, s.clock.relax));
         }
-        if s.page == Page::Timer {
+        if s.panel_open
+            && s.clock.paused == 0
+            && matches!(s.page, Page::Timer | Page::Care)
+            && !s.picker
+            && s.game.is_none()
+        {
             panel::paint(h)
         }
     }
 }
 #[test]
 fn clock_roundtrip() {
+    // Older versions have only the original focus row.
+    run::<1>(
+        &path().unwrap(),
+        "INSERT INTO focus VALUES(1,25,5,1,0,120,0)",
+    )
+    .unwrap();
+    let legacy = Clock::load();
+    assert_eq!((legacy.duration, legacy.paused), (300, 120));
     let mut c = Clock::default();
+    c.event(53, 900);
+    assert_eq!((c.study, c.rest), (50, 10));
+    c.event(52, 910);
     c.event(45, 1000);
+    c.event(42, 1030);
+    c.event(51, 1031);
+    assert_eq!((c.study, c.duration), (26, 1500));
     assert_eq!(c.remaining(1060), 1440);
     c.event(45, 1060);
     assert_eq!(c.remaining(9000), 1440);
