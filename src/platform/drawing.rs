@@ -83,7 +83,7 @@ pub unsafe fn present(h: Handle, side: i32, pose: Pose, at: Point) -> bool {
         2,
     ) != 0
 }
-// A ring of comet sparks spins up in the hand, streams out during flight
+// A ring of comet sparks streams out during flight
 // and opens into a short starburst on landing. No extra windows or timers.
 pub unsafe fn ball(
     h: Handle,
@@ -139,11 +139,10 @@ pub unsafe fn ball(
         let angle = if effect == 2 {
             v.1.atan2(v.0) + std::f64::consts::PI + 0.28 * (i as f64 * 2.4 + t * 0.5).sin()
         } else {
-            u * std::f64::consts::TAU + if effect == 1 { t * 0.042 } else { 0.2 }
+            u * std::f64::consts::TAU + 0.2
         };
         let dist = d as f64
             * match effect {
-                1 => 0.68 + 0.08 * (t * 0.12 + u * 12.).sin(),
                 2 => 0.54 + 0.78 * u,
                 _ => 0.63 + 0.07 * (t - 21.).clamp(0., 10.),
             };
@@ -167,14 +166,7 @@ pub unsafe fn ball(
         }
     }
     let frame = crate::sprite::render(Pose::Ball, super::state().kind);
-    let (sn, cs) = (if effect == 3 {
-        0.
-    } else if effect == 1 {
-        t * 0.048
-    } else {
-        t * 0.38
-    })
-    .sin_cos();
+    let (sn, cs) = (if effect == 3 { 0. } else { t * 0.38 }).sin_cos();
     for y in 0..d {
         for x in 0..d {
             let a = (x as f64 + 0.5) * 48. / d as f64 - 24.;

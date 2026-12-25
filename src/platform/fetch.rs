@@ -26,6 +26,7 @@ pub(super) struct Game {
     last: Instant,
     start: Point,
     offset: Point,
+    pointer: Point,
     runner: Point,
     landing: Point,
     air: f64,
@@ -49,6 +50,7 @@ impl Game {
             last: Instant::now(),
             start: Point::default(),
             offset: Point::default(),
+            pointer: Point::default(),
             runner: origin,
             landing: origin,
             air: 0.,
@@ -108,6 +110,7 @@ impl Game {
     fn take(&mut self, p: Point) {
         self.stage = Stage::Held;
         self.start = p;
+        self.pointer = center(self.at(), self.diameter);
         self.offset = Point {
             x: self.x as i32 - p.x,
             y: self.y as i32 - p.y,
@@ -117,11 +120,14 @@ impl Game {
         self.last = Instant::now();
     }
     fn follow(&mut self, p: Point, dt: f64) {
-        let (x, y) = (self.x, self.y);
+        // Estimate momentum from the original bounded mouse samples, just
+        // like v0.4. The visible ball can be nudged off an icon independently.
+        let Point { x, y } = self.pointer;
         let from = self.at();
         self.x = (p.x + self.offset.x) as f64;
         self.y = (p.y + self.offset.y) as f64;
         self.bound();
+        self.pointer = center(self.at(), self.diameter);
         let safe = center(
             route::drag_ball(from, self.at(), self.court, self.diameter),
             self.diameter,
@@ -129,8 +135,8 @@ impl Game {
         self.x = safe.x as f64;
         self.y = safe.y as f64;
         let factor = 1. - (-dt / 0.052).exp();
-        self.vx += ((self.x - x) / dt - self.vx) * factor;
-        self.vy += ((self.y - y) / dt - self.vy) * factor;
+        self.vx += ((self.pointer.x - x) as f64 / dt - self.vx) * factor;
+        self.vy += ((self.pointer.y - y) as f64 / dt - self.vy) * factor;
     }
     fn release(&mut self, p: Point) {
         if route::distance(self.start, p) < 5. * self.zoom
@@ -154,8 +160,8 @@ impl Game {
             0.20f64.min(limit / speed)
         };
         let from = self.at();
-        self.x += self.vx * time;
-        self.y += self.vy * time;
+        self.x = self.pointer.x as f64 + self.vx * time;
+        self.y = self.pointer.y as f64 + self.vy * time;
         self.bound();
         let stop = center(
             route::flight(from, self.at(), self.court, self.diameter),
@@ -223,7 +229,28 @@ impl Game {
             self.bound();
             // Clip the decorative bounce too. A curved path can otherwise
             // graze a row of icons above a clear horizontal throw.
-            let safe = route::flight(from, self.at(), self.court, self.diameter);
+            let mut safe = route::flight(from, self.at(), self.court, self.diameter);
+            if safe != self.at() {
+                // An overhanging icon should flatten the bounce, not catch a
+                // ball whose intended landing spot is still reachable.
+                let baseline = y + (self.landing.y as f64 - y) * k;
+                self.y = baseline;
+                self.bound();
+                let base = self.at();
+                if route::flight(from, base, self.court, self.diameter) == base {
+                    let up = Point {
+                        x: base.x,
+                        y: base.y - (height * self.zoom).round() as i32,
+                    };
+                    let peak = route::flight(base, up, self.court, self.diameter);
+                    let candidate = route::flight(from, peak, self.court, self.diameter);
+                    safe = if candidate == peak { peak } else { base };
+                    self.y = center(safe, self.diameter).y as f64;
+                } else {
+                    self.y = baseline - height * self.zoom;
+                    self.bound();
+                }
+            }
             if safe != self.at() {
                 let p = center(safe, self.diameter);
                 self.x = p.x as f64;
@@ -265,7 +292,11 @@ impl Game {
 unsafe fn place(g: Game) {
     let p = g.at();
     let effects = match g.stage {
-        Stage::Held => 1,
+        Stage::Held => {
+            // Reuse the parked sprite. No large animated DIB in the input loop.
+            SetWindowPos(state().ball, -1, p.x, p.y, 0, 0, 0x11);
+            return;
+        }
         Stage::Flying => 2,
         Stage::Chasing if g.air < 0.93 => 3,
         _ => 0,
@@ -295,7 +326,6 @@ unsafe fn follow(p: Point, release: bool) {
     if let Some(mut g) = s.game.filter(|g| g.stage == Stage::Held) {
         let dt = g.last.elapsed().as_secs_f64().clamp(0.005, 0.08);
         g.last = Instant::now();
-        g.frame = g.frame.wrapping_add(1);
         g.follow(p, dt);
         if release {
             g.release(p);
@@ -537,5 +567,58 @@ fn fast_drag_and_release_never_enter_icon_column() {
             assert!(g.at().x > 480 && g.runner.x > 480);
         }
         assert_eq!(rewards, 1);
+    }
+}
+#[test]
+fn v4_flick_velocity_range_and_bounce() {
+    let court = Rect {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1000,
+    };
+    let mut g = Game::new(Point { x: 1250, y: 640 }, 120, court, 120);
+    let mut p = center(g.at(), g.diameter);
+    g.take(p);
+    let mut expected = (0.0, 0.0);
+    for (dx, dy, dt) in [
+        (-25, 6, 0.018f64),
+        (-19, -7, 0.014),
+        (-30, -12, 0.016),
+        (-10, -4, 0.008),
+    ] {
+        p.x += dx;
+        p.y += dy;
+        g.follow(p, dt);
+        let alpha = 1. - (-dt / 0.052).exp();
+        expected.0 += (dx as f64 / dt - expected.0) * alpha;
+        expected.1 += (dy as f64 / dt - expected.1) * alpha;
+        assert_eq!(center(g.at(), g.diameter), p);
+        assert_eq!((g.vx, g.vy), expected);
+    }
+    g.release(p);
+    assert_eq!(
+        g.landing,
+        Point {
+            x: (p.x as f64 + expected.0 * 0.2).round() as i32,
+            y: (p.y as f64 + expected.1 * 0.2).round() as i32
+        }
+    );
+    for f in 1..=53 {
+        g.advance(0.01, 120.);
+        let t = f as f64 / 53.;
+        let (u, height) = if t < 0.72 {
+            (t / 0.72, 68.)
+        } else {
+            ((t - 0.72) / 0.28, 13.)
+        };
+        let k = 1. - (1. - t).powi(2);
+        assert!((g.x - (p.x as f64 + (g.landing.x - p.x) as f64 * k)).abs() < 0.001);
+        assert!(
+            (g.y - (p.y as f64 + (g.landing.y - p.y) as f64 * k
+                - 4. * u * (1. - u) * height * 1.25))
+                .abs()
+                < 0.001
+        );
     }
 }

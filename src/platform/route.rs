@@ -181,13 +181,23 @@ fn swept(map: &Map, a: Point, b: Point) -> Point {
     last
 }
 pub(super) fn drag_ball(a: Point, b: Point, area: Rect, side: i32) -> Point {
-    let p = flight(a, b, area, side);
-    if p == b {
-        return p;
+    // Held balls follow the pointer again immediately after it clears a
+    // blocked region. Swept collision still applies throughout free flight.
+    let (_, icons) = desktop::snapshot(area);
+    let map = Map::new(area, side, &icons);
+    let b = clamp(b, area, side);
+    if map.visible(b, b) {
+        return b;
     }
+    let a = if map.visible(a, a) {
+        a
+    } else {
+        map.path(a, a).0
+    };
+    let p = swept(&map, a, b);
     // Continue along a free edge so the ball doesn't stick to a folder.
-    let x = flight(p, Point { x: b.x, y: p.y }, area, side);
-    let y = flight(p, Point { x: p.x, y: b.y }, area, side);
+    let x = swept(&map, p, Point { x: b.x, y: p.y });
+    let y = swept(&map, p, Point { x: p.x, y: b.y });
     if distance(x, b) < distance(y, b) {
         x
     } else {
