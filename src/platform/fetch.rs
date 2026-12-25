@@ -121,6 +121,12 @@ impl Game {
         self.x = (p.x + self.offset.x) as f64;
         self.y = (p.y + self.offset.y) as f64;
         self.bound();
+        let safe = center(
+            route::safe(self.at(), self.court, self.diameter),
+            self.diameter,
+        );
+        self.x = safe.x as f64;
+        self.y = safe.y as f64;
         let factor = 1. - (-dt / 0.052).exp();
         self.vx += ((self.x - x) / dt - self.vx) * factor;
         self.vy += ((self.y - y) / dt - self.vy) * factor;
@@ -146,9 +152,16 @@ impl Game {
         } else {
             0.20f64.min(limit / speed)
         };
+        let from = self.at();
         self.x += self.vx * time;
         self.y += self.vy * time;
         self.bound();
+        let stop = center(
+            route::flight(from, self.at(), self.court, self.diameter),
+            self.diameter,
+        );
+        self.x = stop.x as f64;
+        self.y = stop.y as f64;
         let desired = Point {
             x: self.x.round() as i32 - self.side / 2,
             y: self.y.round() as i32 - self.side / 2,
@@ -163,7 +176,15 @@ impl Game {
                 y: dest.y + (self.side - self.diameter) / 2,
             }
         };
-        self.landing = center(goal, self.diameter);
+        let safe = route::flight(from, goal, self.court, self.diameter);
+        self.landing = center(safe, self.diameter);
+        if safe != goal {
+            let want = Point {
+                x: self.landing.x - self.side / 2,
+                y: self.landing.y - self.side / 2,
+            };
+            self.runner = route::plan(self.runner, want, self.court, self.side).0;
+        }
         (self.x, self.y) = self.lift;
     }
     fn advance(&mut self, dt: f64, speed: f64) -> bool {
@@ -184,6 +205,7 @@ impl Game {
             }
         }
         if self.stage == Stage::Flying {
+            let from = self.at();
             self.air += dt;
             let t = (self.air / 0.53).min(1.);
             let (x, y) = self.lift;
@@ -198,10 +220,26 @@ impl Game {
             self.x = x + (self.landing.x as f64 - x) * k;
             self.y = y + (self.landing.y as f64 - y) * k - height * self.zoom;
             self.bound();
+            // Clip the decorative bounce too. A curved path can otherwise
+            // graze a row of icons above a clear horizontal throw.
+            let safe = route::flight(from, self.at(), self.court, self.diameter);
+            if safe != self.at() {
+                let p = center(safe, self.diameter);
+                self.x = p.x as f64;
+                self.y = p.y as f64;
+                self.landing = p;
+                let want = Point {
+                    x: p.x - self.side / 2,
+                    y: p.y - self.side / 2,
+                };
+                self.runner = route::plan(self.runner, want, self.court, self.side).0;
+                self.stage = Stage::Chasing;
+            }
             if t >= 1. {
                 self.stage = Stage::Chasing
             }
         } else if self.stage == Stage::Chasing {
+            self.air += dt;
             self.x = self.landing.x as f64;
             self.y = self.landing.y as f64;
         }
@@ -225,7 +263,21 @@ impl Game {
 }
 unsafe fn place(g: Game) {
     let p = g.at();
-    SetWindowPos(state().ball, -1, p.x, p.y, 0, 0, 0x11);
+    let effects = match g.stage {
+        Stage::Held => 1,
+        Stage::Flying => 2,
+        Stage::Chasing if g.air < 0.93 => 3,
+        _ => 0,
+    };
+    drawing::ball(
+        state().ball,
+        p,
+        g.diameter,
+        g.frame,
+        effects,
+        (g.vx, g.vy),
+        g.court,
+    );
 }
 unsafe fn take(p: Point) {
     let s = state();
@@ -242,6 +294,7 @@ unsafe fn follow(p: Point, release: bool) {
     if let Some(mut g) = s.game.filter(|g| g.stage == Stage::Held) {
         let dt = g.last.elapsed().as_secs_f64().clamp(0.005, 0.08);
         g.last = Instant::now();
+        g.frame = g.frame.wrapping_add(1);
         g.follow(p, dt);
         if release {
             g.release(p);
@@ -280,7 +333,7 @@ pub(super) unsafe fn tick(h: Handle) {
         act(h, Action::Fetch);
         SetTimer(h, END_FETCH, 15000, 0);
     } else {
-        let gait = Pose::Trot(((g.frame / 3) % 12) as u8, g.runner.x >= prev.x);
+        let gait = Pose::Trot((g.frame / 3) as u8, g.runner.x >= prev.x);
         if state().pose != gait {
             draw(h, at, g.side, gait);
         } else {

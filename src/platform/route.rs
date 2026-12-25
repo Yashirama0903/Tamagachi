@@ -156,6 +156,69 @@ impl Map {
         (home, path)
     }
 }
+// Sweep the entire ball, including between frames. Find the last free
+// pixel before the first collision even if both endpoints are open.
+fn swept(map: &Map, a: Point, b: Point) -> Point {
+    if map.visible(a, b) {
+        return b;
+    }
+    let mut last = a;
+    let mut high = 1.;
+    let mut low = 0.;
+    for _ in 0..16 {
+        let t = (high + low) / 2.;
+        let p = Point {
+            x: a.x + ((b.x - a.x) as f64 * t).round() as i32,
+            y: a.y + ((b.y - a.y) as f64 * t).round() as i32,
+        };
+        if map.visible(a, p) {
+            last = p;
+            low = t;
+        } else {
+            high = t;
+        }
+    }
+    last
+}
+pub(super) fn flight(a: Point, b: Point, area: Rect, side: i32) -> Point {
+    let (_, icons) = desktop::snapshot(area);
+    let map = Map::new(area, side, &icons);
+    let from = if map.visible(a, a) {
+        a
+    } else {
+        map.path(a, a).0
+    };
+    swept(&map, from, clamp(b, area, side))
+}
+#[test]
+fn hard_throw_cannot_jump_a_desktop_shortcut() {
+    let area = Rect {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1000,
+    };
+    let map = Map::new(
+        area,
+        45,
+        &[Rect {
+            left: 600,
+            top: 200,
+            right: 696,
+            bottom: 315,
+        }],
+    );
+    for (a, b) in [
+        (Point { x: 20, y: 220 }, Point { x: 1710, y: 220 }),
+        (Point { x: 1500, y: 200 }, Point { x: 21, y: 320 }),
+        (Point { x: 610, y: 920 }, Point { x: 610, y: 10 }),
+    ] {
+        let end = swept(&map, a, b);
+        assert_ne!(end, b);
+        assert!(map.visible(a, end));
+        assert!(distance(a, end) > 400.);
+    }
+}
 pub(super) fn safe(at: Point, area: Rect, side: i32) -> Point {
     let (_, icons) = desktop::snapshot(area);
     Map::new(area, side, &icons).path(at, at).0

@@ -401,15 +401,30 @@ impl Canvas {
             self.dot(x, y - lift, 5, c)
         }
     }
-    fn body(&mut self, pose: Pose, dy: i32) {
+    fn body(&mut self, pose: Pose, dy: i32, kind: Species) {
         self.oval(19, 36 + dy, 11, 8, INK);
         self.oval(19, 36 + dy, 10, 7, RUST);
         self.oval(19, 36 + dy, 9, 6, COAT);
         self.oval(19, 37 + dy, 6, 5, CREAM);
         for s in [-1, 1] {
-            let x = 19 + s * 7;
+            let stride = match pose {
+                Pose::Trot(i, _) => match kind {
+                    Species::Rabbit => [0, 1, 2, 2, 1, 0, -1, -1][i as usize % 8],
+                    Species::Dog => [2, 1, -1, -2, -1, 1][i as usize % 6],
+                    Species::Panda => [0, 0, 1, 1, 0, 0, -1, -1][i as usize % 8],
+                    Species::Dragon if flying(i) => -2,
+                    Species::Cat => [-1, 0, 1, 2, 1, 0, -1, -2][i as usize % 8],
+                    _ => 0,
+                },
+                _ => 0,
+            };
+            let x = 19 + s * (7 + stride);
             let dy = dy
                 + match pose {
+                    Pose::Trot(i, _) if kind == Species::Rabbit => {
+                        [0, -1, -2, -2, -1, 0, 0, 0][i as usize % 8]
+                    }
+                    Pose::Trot(i, _) if kind == Species::Dragon && flying(i) => -2,
                     Pose::Trot(i, _) => {
                         if (i % 4 < 2) == (s == 1) {
                             -2
@@ -441,6 +456,9 @@ impl Canvas {
         self.dot(23, 34 + dy, 1, 0xffffc948);
     }
 }
+fn flying(i: u8) -> bool {
+    (12..36).contains(&(i % 56))
+}
 pub fn render(pose: Pose, kind: Species) -> Frame {
     let mut c = Canvas([[0; SIDE]; SIDE]);
     if pose == Pose::Ball {
@@ -457,7 +475,13 @@ pub fn render(pose: Pose, kind: Species) -> Frame {
     let dy = match pose {
         Pose::Happy => -2,
         Pose::Picked => -1,
-        Pose::Trot(i, _) => [0, -1, -2, -1][i as usize % 4],
+        Pose::Trot(i, _) => match kind {
+            Species::Panda => [1, 1, 0, -1, 0, 1, 1, 0, -1, 0][i as usize % 10],
+            Species::Dog => [0, -1, -2, -1, 0, 1][i as usize % 6],
+            Species::Rabbit => [1, 0, -1, -1, -1, 0, 1, 1][i as usize % 8],
+            Species::Cat => [0, 0, -1, -1, 0, 0, -1, -1][i as usize % 8],
+            _ => [0, -1, -2, -1][i as usize % 4],
+        },
         Pose::Bounce(i) => [0, 1, 0, -1, -2, -2, -1, 0, 1, 0][i as usize % 10],
         Pose::Eat(i, _) | Pose::Rub(i) => {
             if i % 2 == 0 {
@@ -470,7 +494,23 @@ pub fn render(pose: Pose, kind: Species) -> Frame {
         _ => 0,
     };
     c.tail(pose, kind);
-    c.body(pose, dy);
+    if let Pose::Trot(i, _) = pose {
+        if kind == Species::Dragon && flying(i) {
+            let beat = [1, 5, 10, 13, 10, 5, 0, -5, -8, -5, 0, 1][i as usize % 12];
+            for wing in [-1, 1] {
+                for j in 0..15 {
+                    let x = 19 + wing * (5 + j);
+                    let y = 30 - beat * j / 14 - j / 3;
+                    let h = 11 - j / 2 - (j % 5 - 2i32).abs();
+                    c.block(x, y, 1, h, INK);
+                    if j < 14 {
+                        c.block(x, y + 2, 1, h - 3, if j % 5 == 0 { PINE } else { LIGHT });
+                    }
+                }
+            }
+        }
+    }
+    c.body(pose, dy, kind);
     c.face(pose, if pose == Pose::Blink { 1 } else { dy }, kind);
     let palette = kind.palette();
     for pixel in c.0.iter_mut().flatten() {
@@ -537,6 +577,47 @@ pub fn render(pose: Pose, kind: Species) -> Frame {
             }
         }
         _ => {}
+    }
+    if let Pose::Trot(i, _) = pose {
+        // Keep an air gap below both feet. The whole sprite lifts as one,
+        // including its tail and ears, without moving its collision bounds.
+        let lift = match kind {
+            Species::Rabbit => [0, 3, 7, 9, 7, 3, 0, 0][i as usize % 8],
+            Species::Dragon if flying(i) => {
+                ((i % 56 - 11).min(36 - i % 56) as usize * 2).min(8) + usize::from(i % 8 < 4)
+            }
+            _ => 0,
+        };
+        if matches!(kind, Species::Dragon | Species::Rabbit) {
+            let old = c.0;
+            c.0 = [[0; SIDE]; SIDE];
+            for y in 0..38 {
+                for x in 0..38 {
+                    c.0[10 - lift + y][5 + x] = old[(y * 48 + 24) / 38][(x * 48 + 24) / 38];
+                }
+            }
+        }
+        let shift = match kind {
+            Species::Panda => [-2, -2, -1, 0, 1, 2, 2, 1, 0, -1][i as usize % 10],
+            Species::Cat => {
+                if i % 8 < 4 {
+                    1
+                } else {
+                    -1
+                }
+            }
+            _ => 0i32,
+        };
+        for row in &mut c.0 {
+            if shift < 0 {
+                row.rotate_left((-shift) as usize);
+                row[48 - (-shift) as usize..].fill(0)
+            }
+            if shift > 0 {
+                row.rotate_right(shift as usize);
+                row[..shift as usize].fill(0)
+            }
+        }
     }
     c.0
 }
