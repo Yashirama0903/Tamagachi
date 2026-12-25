@@ -40,6 +40,7 @@ extern "system" {
         callback: Proc,
         param: isize,
     ) -> isize;
+    fn EnableWindow(h: Handle, enable: i32) -> i32;
     fn SetActiveWindow(h: Handle) -> Handle;
     fn EndDialog(h: Handle, result: isize) -> i32;
     fn SendDlgItemMessageW(h: Handle, id: i32, msg: u32, w: usize, l: isize) -> isize;
@@ -138,20 +139,30 @@ pub(super) unsafe fn prompt(h: Handle) {
     }
     let previous = GetForegroundWindow();
     let tpl = template(k);
+    // An owned modal dialog would forcibly activate the no-activate panel
+    // when it closes. Disable the panel explicitly for the modal loop.
+    EnableWindow(s.panel, 0);
+    EnableWindow(h, 0);
     let result = DialogBoxIndirectParamW(
         GetModuleHandleW(null()),
         tpl.as_ptr(),
-        s.panel,
+        0,
         dialog,
         k as isize,
     );
+    EnableWindow(h, 1);
+    EnableWindow(s.panel, 1);
     // Windows can activate the no-activate owner when a modal dialog closes.
     // Restore only if the user hasn't already switched to another application.
     let active = GetForegroundWindow();
     if active == h || active == s.panel {
-        SetActiveWindow(0);
+        // Hand off while the dialog's thread still has foreground rights.
         if previous != 0 && previous != h && previous != s.panel {
             SetForegroundWindow(previous);
+        }
+        let current = GetForegroundWindow();
+        if current == h || current == s.panel {
+            SetActiveWindow(0);
         }
     }
     if result == 1 && s.tray {

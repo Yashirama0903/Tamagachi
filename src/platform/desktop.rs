@@ -185,8 +185,12 @@ unsafe fn rectangles(list: Handle) -> Option<Vec<Rect>> {
     }
     let v = &*(*a).methods;
     let mut n = 0;
-    let mut result = Vec::new();
     let mut ok = (v.count)(a, &mut n) == 0 && (0..=10000).contains(&n);
+    let mut result = if ok {
+        Vec::with_capacity(n as usize)
+    } else {
+        Vec::new()
+    };
     if ok {
         for id in 1..=n {
             let (mut x, mut y, mut w, mut h) = (0, 0, 0, 0);
@@ -215,6 +219,7 @@ unsafe fn rectangles(list: Handle) -> Option<Vec<Rect>> {
     (v.release)(a);
     ok.then_some(result)
 }
+static ICON_VERSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static ICONS: Mutex<(u64, Option<Vec<Rect>>)> = Mutex::new((0, None));
 pub(super) fn start() {
     static ONCE: Once = Once::new();
@@ -230,6 +235,7 @@ pub(super) fn start() {
                         let Ok(mut cache) = ICONS.lock() else { break };
                         if cache.1.as_ref() != Some(&items) {
                             cache.0 = cache.0.wrapping_add(1);
+                            ICON_VERSION.store(cache.0, std::sync::atomic::Ordering::Relaxed);
                             cache.1 = Some(items);
                         }
                     }
@@ -263,9 +269,8 @@ fn icon_snapshot(work: Rect) -> (u64, Vec<Rect>) {
     )
 }
 pub(super) fn version() -> u64 {
-    ICONS
-        .lock()
-        .map_or(0, |c| c.0)
+    ICON_VERSION
+        .load(std::sync::atomic::Ordering::Relaxed)
         .wrapping_add(biome::revision())
 }
 #[test]

@@ -4,7 +4,7 @@ An offline desktop companion for Windows 11 x64. The portable app uses Rust, Win
 
 ## Start with one pet
 
-Exit any older build by right-clicking the pet and choosing **Exit Tamagachi**. Extract the v0.7.0 ZIP and open **Tamagachi.exe**. This preview build is unsigned.
+Exit any older build by right-clicking the pet and choosing **Exit Tamagachi**. Extract the v0.8.0 ZIP and open **Tamagachi.exe**. This preview build is unsigned.
 
 Pick a portrait to preview a pet. Use **Back** to look around. Choose **Name pet (optional)** to set a nickname. You can also click your pet and choose **Rename** later. Leave the box empty and save to restore the original name. The green confirmation button locks in your permanent main pet. You can switch to earned friends later. Only the main pet advances quests.
 
@@ -19,6 +19,17 @@ Pick a portrait to preview a pet. Use **Back** to look around. Choose **Name pet
 
 Each pet also has a hidden trait assigned when the profile is created. Its effect applies immediately. Reach 35 bond with that pet to see its name and effect under **Traits**.
 
+## Bring friends onto the desktop
+
+1. Click your pet and select **Show biome**. Unlock another pet through **Pets** if your starter is alone.
+2. Hold an unlocked animal in the scene, drag it outside the widget and release. Repeat for up to six different pets. Dragging the same species again moves it. A short click still switches the selected pet.
+3. Click a desktop friend to select it and open care. The two pets trade roles without losing their individual care records. The selected pet handles fetch and the shared Pomodoro timer. Only the original starter earns quest progress.
+4. Drag a pet back into the scene to return it. At least one pet stays on the desktop. Right-click an extra pet to return it directly, or right-click the selected pet and choose **Return friends to biome** to bring everyone else home.
+
+Friends remain on the desktop when the widget closes. Their placement is saved locally and restored on launch. They take short walks, pant, lick a paw, clean an ear and yawn. Pause, size, Stay and Keep above apps apply to the group. Extra pets settle down during a timer session.
+
+The profile seed gives each species a stable coat pattern and a 25% chance of a shiny palette with twinkling accents. Existing profiles keep the same starter and progress.
+
 ## Everyday controls
 
 - Click **Roam now** on the care card or in the tray menu to start walking immediately. This clears Pause and Stay. Your pet also wanders automatically behind normal windows when the card is closed. It pauses near your pointer so you can grab it.
@@ -26,7 +37,7 @@ Each pet also has a hidden trait assigned when the profile is created. Its effec
 - Drag to move it. Right-click for **Size and movement** to keep it in place, pause, reset, or keep it above apps. Small, Medium and Large are 64, 96 and 144 logical pixels, adjusted for display scaling.
 - Click the pet to see its stats. Rub it with your pointer to build bond.
 - Click or right-click the pet icon beside the clock, including in the hidden icons area, to feed, play or check quests. Right-clicking the pet gives the same menu. Windows controls tray placement. Hiding is disabled if the tray is unavailable.
-- Choose **Play fetch** or **Play**. Drag and hold the ball still, then release to place it. Flick to send it farther. The plain red ball from v0.3 keeps its original appearance throughout the throw. Your pet runs to the landing spot and carries the ball back. The game uses the current monitor and leaves the taskbar clear. Blocked throws land in nearby reachable space. Right-click the ball or leave it idle for 15 seconds to finish. Starting fetch resumes motion and temporarily brings the pet forward.
+- Choose **Play fetch** or **Play**. Drag and hold the ball still, then release to place it. Flick to send it farther. The red-and-white ball rolls as you drag, throw and retrieve it. Your pet runs to the landing spot and carries the ball back. The game uses the current monitor and leaves the taskbar clear. Blocked throws land in nearby reachable space. Right-click the ball or leave it idle for 15 seconds to finish. Starting fetch resumes motion and temporarily brings the pet forward.
 
 ## Pomodoro
 
@@ -36,7 +47,7 @@ When time runs out your pet peeks over the lower edge of the active screen and c
 
 ## Biome widget
 
-Click **Show biome**, then drag the sky to move the window. Drag any edge to change one dimension or a corner to change both. The dots at the bottom right mark a resize grip. Windows display scaling applies to the minimum size of 238 by 190 logical pixels. Click a roaming animal to switch to it. The gold shadow marks the active pet. The footer opens the quest list. Close the widget with the cross, or toggle it from the pet menu. Its visibility, position and size are saved.
+Click **Show biome**, then drag the sky to move the window. Drag any edge to change one dimension or a corner to change both. The dots at the bottom right mark a resize grip. Windows display scaling applies to the minimum size of 238 by 190 logical pixels. Click a roaming animal to switch to it or drag it outside to put it on the desktop. The gold shadow marks the active pet. The footer opens the quest list. Close the widget with the cross, or toggle it from the pet menu. Its visibility, position and size are saved.
 
 The scene follows the PC's local time and Northern Hemisphere seasons. Clouds drift, cabin smoke rises and leaves, petals or snow move across the landscape. The dragon beats its wings and lifts off, the rabbit hops, the dog bounds, the panda sways, the cat steps lightly and the red panda trots with its striped tail. The desktop pet and the widget residents use the same renderer.
 
@@ -46,7 +57,7 @@ A meal adds 34 fullness. One point lasts 1,000 seconds, so normal care works out
 
 A pet can ask for food at 22 fullness or below. Each species can also learn times for meals, fetch and naps. The app looks for a matching half-hour either side of the current time on at least three distinct days in the preceding two weeks. It skips suggestions that conflict with current needs and waits at least three hours between prompts per pet. Care prompts stay quiet during focus and breaks. Toggle **Care reminders** in the right-click menu to silence prompts. This does not erase the local history. Only in-app care events contribute.
 
-The held ball follows the mouse with v0.4 tracking. Velocity comes from the cursor even when an icon nudges the visible ball aside. Sparks and spin begin on release. The ball checks obstacles during flight and bounces. A low overhang can flatten the arc. The biome also counts as an obstacle.
+The held ball follows the mouse with v0.4 tracking. Velocity comes from the cursor even when an icon nudges the visible ball aside. The stripe rotates with movement and slows after landing. The ball checks obstacles during flight and bounces. A low overhang can flatten the arc. The biome also counts as an obstacle.
 
 ## Earn the other five pets
 
@@ -77,4 +88,4 @@ cargo build --release --locked
 cargo run --example package --locked
 ```
 
-The icon packager creates `dist/v0.7.0/Tamagachi.exe`. See [v0.7.0 verification](docs/v0.7.0.md), [v0.6.0 verification](docs/v0.6.0.md), [v0.5.0 verification](docs/v0.5.0.md), [v0.4.0 verification](docs/v0.4.0.md), [v0.3.0 verification](docs/v0.3.0.md), [v0.2.0 checks](docs/v0.2.0.md), [original overlay](docs/phase-1.md) and the [project specification](docs/tamagotchi-codex-spec.md). Future milestones include genetics and parkour.
+The icon packager creates `dist/v0.8.0/Tamagachi.exe`. Add the launch notes from `docs/Start-Here.txt` beside the executable before zipping. See [v0.8.0 verification](docs/v0.8.0.md), [v0.7.0 verification](docs/v0.7.0.md), [v0.6.0 verification](docs/v0.6.0.md), [v0.5.0 verification](docs/v0.5.0.md), [v0.4.0 verification](docs/v0.4.0.md), [v0.3.0 verification](docs/v0.3.0.md), [v0.2.0 checks](docs/v0.2.0.md), [original overlay](docs/phase-1.md) and the [project specification](docs/tamagotchi-codex-spec.md). Future milestones include genetics and parkour.

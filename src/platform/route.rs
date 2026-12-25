@@ -2,7 +2,6 @@
 //! waypoints, shared by roaming and both legs of a fetch.
 use super::*;
 use std::cell::RefCell;
-use std::collections::VecDeque;
 #[derive(Default)]
 struct Route {
     points: Vec<Point>,
@@ -14,6 +13,88 @@ thread_local! {static PATH:RefCell<Route>=RefCell::new(Route::default());}
 pub(super) fn distance(a: Point, b: Point) -> f64 {
     ((b.x - a.x) as f64).hypot((b.y - a.y) as f64)
 }
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
+struct SearchScratch {
+    prev: Vec<u32>,
+    g_score: Vec<u32>,
+    seen_gen: Vec<u32>,
+    closed_gen: Vec<u32>,
+    blocked_gen: Vec<u32>,
+    gen: u32,
+    open: BinaryHeap<Reverse<(u32, u32)>>,
+}
+
+impl Default for SearchScratch {
+    fn default() -> Self {
+        Self {
+            prev: Vec::new(),
+            g_score: Vec::new(),
+            seen_gen: Vec::new(),
+            closed_gen: Vec::new(),
+            blocked_gen: Vec::new(),
+            gen: 0,
+            open: BinaryHeap::new(),
+        }
+    }
+}
+
+impl SearchScratch {
+    fn prepare(&mut self, count: usize) -> u32 {
+        self.gen = self.gen.wrapping_add(1);
+        if self.gen == 0 {
+            self.seen_gen.fill(0);
+            self.closed_gen.fill(0);
+            self.blocked_gen.fill(0);
+            self.gen = 1;
+        }
+        if self.prev.len() < count {
+            self.prev.resize(count, 0);
+            self.g_score.resize(count, 0);
+            self.seen_gen.resize(count, 0);
+            self.closed_gen.resize(count, 0);
+            self.blocked_gen.resize(count, 0);
+        }
+        self.open.clear();
+        self.gen
+    }
+}
+
+struct MapCache {
+    version: u64,
+    area: Rect,
+    side: i32,
+    map: Map,
+}
+
+thread_local! {
+    static SCRATCH: RefCell<SearchScratch> = RefCell::new(SearchScratch::default());
+    static MAP_CACHE: RefCell<Option<MapCache>> = const { RefCell::new(None) };
+}
+
+fn with_map<R>(area: Rect, side: i32, f: impl FnOnce(u64, &Map) -> R) -> R {
+    let ver = desktop::version();
+    MAP_CACHE.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        let hit = slot
+            .as_ref()
+            .is_some_and(|c| c.version == ver && c.area == area && c.side == side);
+        if !hit {
+            let (v, icons) = desktop::snapshot(area);
+            let map = Map::new(area, side, &icons);
+            *slot = Some(MapCache {
+                version: v,
+                area,
+                side,
+                map,
+            });
+        }
+        let c = slot.as_ref().unwrap();
+        f(c.version, &c.map)
+    })
+}
+
 struct Map {
     area: Rect,
     side: i32,
@@ -40,24 +121,44 @@ impl Map {
             .collect();
         Self { area, side, blocks }
     }
+    #[inline]
     fn visible(&self, a: Point, b: Point) -> bool {
+        if a == b {
+            return !self
+                .blocks
+                .iter()
+                .any(|r| a.x >= r.left && a.x <= r.right && a.y >= r.top && a.y <= r.bottom);
+        }
+        let dx = (b.x - a.x) as f64;
+        let dy = (b.y - a.y) as f64;
+        let inv_dx = if dx != 0.0 { 1.0 / dx } else { 0.0 };
+        let inv_dy = if dy != 0.0 { 1.0 / dy } else { 0.0 };
         !self.blocks.iter().any(|r| {
             let (mut low, mut high) = (0f64, 1f64);
-            for (start, end, min, max) in [(a.x, b.x, r.left, r.right), (a.y, b.y, r.top, r.bottom)]
-            {
-                if start == end {
-                    if start < min || start > max {
-                        return false;
-                    }
-                } else {
-                    let dir = (end - start) as f64;
-                    let u = (min - start) as f64 / dir;
-                    let v = (max - start) as f64 / dir;
-                    low = low.max(u.min(v));
-                    high = high.min(u.max(v));
-                    if low > high {
-                        return false;
-                    }
+            if a.x == b.x {
+                if a.x < r.left || a.x > r.right {
+                    return false;
+                }
+            } else {
+                let u = (r.left - a.x) as f64 * inv_dx;
+                let v = (r.right - a.x) as f64 * inv_dx;
+                low = low.max(u.min(v));
+                high = high.min(u.max(v));
+                if low > high {
+                    return false;
+                }
+            }
+            if a.y == b.y {
+                if a.y < r.top || a.y > r.bottom {
+                    return false;
+                }
+            } else {
+                let u = (r.top - a.y) as f64 * inv_dy;
+                let v = (r.bottom - a.y) as f64 * inv_dy;
+                low = low.max(u.min(v));
+                high = high.min(u.max(v));
+                if low > high {
+                    return false;
                 }
             }
             true
@@ -75,144 +176,269 @@ impl Map {
         let step = (width.max(height) / 430).max(12);
         let (cols, rows) = (width / step + 1, height / step + 1);
         let count = (cols * rows) as usize;
-        let mut prev = vec![usize::MAX; count];
         let index = |x: i32, y: i32| (y * cols + x) as usize;
         let point = |i: usize| Point {
             x: area.left + (i as i32 % cols) * step,
             y: area.top + (i as i32 / cols) * step,
         };
-        let blocked = usize::MAX - 1;
-        for r in &self.blocks {
-            let x0 = ((r.left - area.left + step - 1) / step).max(0);
-            let x1 = (r.right - area.left).div_euclid(step).min(cols - 1);
-            let y0 = ((r.top - area.top + step - 1) / step).max(0);
-            let y1 = (r.bottom - area.top).div_euclid(step).min(rows - 1);
-            if x0 <= x1 {
-                for y in y0..=y1 {
-                    prev[index(x0, y)..=index(x1, y)].fill(blocked);
-                }
-            }
-        }
         let sq = |a: Point, b: Point| i64::from(a.x - b.x).pow(2) + i64::from(a.y - b.y).pow(2);
-        let Some(source) = (0..count)
-            .filter(|i| prev[*i] != blocked)
-            .min_by_key(|i| sq(start, point(*i)))
-        else {
-            return (start, vec![]);
-        };
-        let home = if self.visible(start, point(source)) {
-            start
-        } else {
-            point(source)
-        };
-        let mut queue = VecDeque::from([source]);
-        prev[source] = source;
-        let mut best = source;
-        let mut score = sq(point(source), goal);
-        while let Some(i) = queue.pop_front() {
-            let d = sq(point(i), goal);
-            if d < score {
-                score = d;
-                best = i;
-            }
-            let (x, y) = (i as i32 % cols, i as i32 / cols);
-            for (u, v) in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] {
-                if u >= 0 && u < cols && v >= 0 && v < rows {
-                    let j = index(u, v);
-                    if prev[j] == usize::MAX {
-                        prev[j] = i;
-                        queue.push_back(j);
+
+        SCRATCH.with(|cell| {
+            let mut sc = cell.borrow_mut();
+            let gen = sc.prepare(count);
+            for r in &self.blocks {
+                let x0 = ((r.left - area.left + step - 1) / step).max(0);
+                let x1 = (r.right - area.left).div_euclid(step).min(cols - 1);
+                let y0 = ((r.top - area.top + step - 1) / step).max(0);
+                let y1 = (r.bottom - area.top).div_euclid(step).min(rows - 1);
+                if x0 <= x1 {
+                    for y in y0..=y1 {
+                        sc.blocked_gen[index(x0, y)..=index(x1, y)].fill(gen);
                     }
                 }
             }
-        }
-        let mut raw = vec![];
-        if self.visible(point(best), goal) {
-            raw.push(goal)
-        }
-        loop {
-            raw.push(point(best));
-            if best == source {
-                break;
+
+            // O(1) fast path for nearest unblocked grid cell to `start`, with expanding ring fallback.
+            let sx0 = ((start.x - area.left + step / 2) / step).clamp(0, cols - 1);
+            let sy0 = ((start.y - area.top + step / 2) / step).clamp(0, rows - 1);
+            let source = if sc.blocked_gen[index(sx0, sy0)] != gen {
+                Some(index(sx0, sy0))
+            } else {
+                let mut found: Option<(usize, i64)> = None;
+                let max_r = cols.max(rows);
+                for rad in 1..=max_r {
+                    let y_lo = (sy0 - rad).max(0);
+                    let y_hi = (sy0 + rad).min(rows - 1);
+                    let x_lo = (sx0 - rad).max(0);
+                    let x_hi = (sx0 + rad).min(cols - 1);
+                    for x in x_lo..=x_hi {
+                        for y in [y_lo, y_hi] {
+                            let idx = index(x, y);
+                            if sc.blocked_gen[idx] != gen {
+                                let d = sq(start, point(idx));
+                                if found.is_none_or(|(_, best_d)| d < best_d) {
+                                    found = Some((idx, d));
+                                }
+                            }
+                        }
+                    }
+                    for y in (y_lo + 1)..y_hi {
+                        for x in [x_lo, x_hi] {
+                            let idx = index(x, y);
+                            if sc.blocked_gen[idx] != gen {
+                                let d = sq(start, point(idx));
+                                if found.is_none_or(|(_, best_d)| d < best_d) {
+                                    found = Some((idx, d));
+                                }
+                            }
+                        }
+                    }
+                    if found.is_some() {
+                        break;
+                    }
+                }
+                found.map(|(i, _)| i)
+            };
+
+            let Some(source) = source else {
+                return (start, vec![]);
+            };
+            let home = if self.visible(start, point(source)) {
+                start
+            } else {
+                point(source)
+            };
+            // Early exit for safe() / point-only queries: no search needed!
+            if start == goal {
+                return (home, vec![]);
             }
-            best = prev[best];
-        }
-        let mut path = Vec::new();
-        let mut p = home;
-        while let Some(mut next) = raw.pop() {
-            while let Some(&v) = raw.last() {
-                if !self.visible(p, v) {
+
+            let gx = ((goal.x - area.left + step / 2) / step).clamp(0, cols - 1);
+            let gy = ((goal.y - area.top + step / 2) / step).clamp(0, rows - 1);
+            let goal_idx = index(gx, gy);
+            let goal_free = sc.blocked_gen[goal_idx] != gen;
+            let h = |x: i32, y: i32| ((x - gx).abs() + (y - gy).abs()) as u32;
+
+            sc.seen_gen[source] = gen;
+            sc.g_score[source] = 0;
+            sc.prev[source] = source as u32;
+            sc.open.push(Reverse((
+                h(source as i32 % cols, source as i32 / cols),
+                source as u32,
+            )));
+
+            let mut best = source;
+            let mut best_sq = sq(point(source), goal);
+
+            while let Some(Reverse((_, iu))) = sc.open.pop() {
+                let i = iu as usize;
+                if sc.closed_gen[i] == gen {
+                    continue;
+                }
+                sc.closed_gen[i] = gen;
+                let d = sq(point(i), goal);
+                if d < best_sq {
+                    best_sq = d;
+                    best = i;
+                }
+                if goal_free && i == goal_idx {
+                    best = i;
                     break;
                 }
-                next = v;
-                raw.pop();
+                let ng = sc.g_score[i] + 1;
+                let (x, y) = (i as i32 % cols, i as i32 / cols);
+                for (u, v) in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] {
+                    if u >= 0 && u < cols && v >= 0 && v < rows {
+                        let j = index(u, v);
+                        if sc.blocked_gen[j] == gen || sc.closed_gen[j] == gen {
+                            continue;
+                        }
+                        if sc.seen_gen[j] != gen || ng < sc.g_score[j] {
+                            sc.seen_gen[j] = gen;
+                            sc.g_score[j] = ng;
+                            sc.prev[j] = iu;
+                            sc.open.push(Reverse((ng + h(u, v), j as u32)));
+                        }
+                    }
+                }
             }
-            if p != next {
-                path.push(next);
-                p = next
+
+            let mut raw = vec![];
+            if self.visible(point(best), goal) {
+                raw.push(goal);
             }
-        }
-        path.reverse();
-        (home, path)
+            let mut cur = best;
+            loop {
+                raw.push(point(cur));
+                if cur == source {
+                    break;
+                }
+                cur = sc.prev[cur] as usize;
+            }
+            let mut path = Vec::new();
+            let mut p = home;
+            while let Some(mut next) = raw.pop() {
+                while let Some(&v) = raw.last() {
+                    if !self.visible(p, v) {
+                        break;
+                    }
+                    next = v;
+                    raw.pop();
+                }
+                if p != next {
+                    path.push(next);
+                    p = next;
+                }
+            }
+            path.reverse();
+            (home, path)
+        })
     }
 }
 // Sweep the entire ball, including between frames. Find the last free
-// pixel before the first collision even if both endpoints are open.
+// pixel before the first collision in a single analytical Liang-Barsky pass.
 fn swept(map: &Map, a: Point, b: Point) -> Point {
-    if map.visible(a, b) {
-        return b;
+    if a == b {
+        return a;
     }
-    let mut last = a;
-    let mut high = 1.;
-    let mut low = 0.;
-    for _ in 0..16 {
-        let t = (high + low) / 2.;
-        let p = Point {
-            x: a.x + ((b.x - a.x) as f64 * t).round() as i32,
-            y: a.y + ((b.y - a.y) as f64 * t).round() as i32,
-        };
-        if map.visible(a, p) {
-            last = p;
-            low = t;
+    let dx = (b.x - a.x) as f64;
+    let dy = (b.y - a.y) as f64;
+    let inv_dx = if dx != 0.0 { 1.0 / dx } else { 0.0 };
+    let inv_dy = if dy != 0.0 { 1.0 / dy } else { 0.0 };
+    let mut min_t = 2.0f64;
+    for r in &map.blocks {
+        let (mut low, mut high) = (0f64, 1f64);
+        if a.x == b.x {
+            if a.x < r.left || a.x > r.right {
+                continue;
+            }
         } else {
-            high = t;
+            let u = (r.left - a.x) as f64 * inv_dx;
+            let v = (r.right - a.x) as f64 * inv_dx;
+            low = low.max(u.min(v));
+            high = high.min(u.max(v));
+            if low > high {
+                continue;
+            }
+        }
+        if a.y == b.y {
+            if a.y < r.top || a.y > r.bottom {
+                continue;
+            }
+        } else {
+            let u = (r.top - a.y) as f64 * inv_dy;
+            let v = (r.bottom - a.y) as f64 * inv_dy;
+            low = low.max(u.min(v));
+            high = high.min(u.max(v));
+            if low > high {
+                continue;
+            }
+        }
+        if low < min_t {
+            min_t = low;
         }
     }
-    last
+    if min_t > 1.0 {
+        return b;
+    }
+    if min_t <= 0.0 {
+        return a;
+    }
+    let len = dx.hypot(dy).max(1.0);
+    let step_t = (1.0 / len).min(min_t);
+    let mut t = (min_t - step_t * 0.5).max(0.0);
+    let mut p = Point {
+        x: a.x + (dx * t).round() as i32,
+        y: a.y + (dy * t).round() as i32,
+    };
+    if map.visible(a, p) {
+        return p;
+    }
+    for _ in 0..4 {
+        t = (t - step_t).max(0.0);
+        p = Point {
+            x: a.x + (dx * t).round() as i32,
+            y: a.y + (dy * t).round() as i32,
+        };
+        if map.visible(a, p) {
+            return p;
+        }
+    }
+    a
 }
 pub(super) fn drag_ball(a: Point, b: Point, area: Rect, side: i32) -> Point {
     // Held balls follow the pointer again immediately after it clears a
     // blocked region. Swept collision still applies throughout free flight.
-    let (_, icons) = desktop::snapshot(area);
-    let map = Map::new(area, side, &icons);
-    let b = clamp(b, area, side);
-    if map.visible(b, b) {
-        return b;
-    }
-    let a = if map.visible(a, a) {
-        a
-    } else {
-        map.path(a, a).0
-    };
-    let p = swept(&map, a, b);
-    // Continue along a free edge so the ball doesn't stick to a folder.
-    let x = swept(&map, p, Point { x: b.x, y: p.y });
-    let y = swept(&map, p, Point { x: p.x, y: b.y });
-    if distance(x, b) < distance(y, b) {
-        x
-    } else {
-        y
-    }
+    with_map(area, side, |_, map| {
+        let b = clamp(b, area, side);
+        if map.visible(b, b) {
+            return b;
+        }
+        let a = if map.visible(a, a) {
+            a
+        } else {
+            map.path(a, a).0
+        };
+        let p = swept(map, a, b);
+        // Continue along a free edge so the ball doesn't stick to a folder.
+        let x = swept(map, p, Point { x: b.x, y: p.y });
+        let y = swept(map, p, Point { x: p.x, y: b.y });
+        if distance(x, b) < distance(y, b) {
+            x
+        } else {
+            y
+        }
+    })
 }
 pub(super) fn flight(a: Point, b: Point, area: Rect, side: i32) -> Point {
-    let (_, icons) = desktop::snapshot(area);
-    let map = Map::new(area, side, &icons);
-    let from = if map.visible(a, a) {
-        a
-    } else {
-        map.path(a, a).0
-    };
-    swept(&map, from, clamp(b, area, side))
+    with_map(area, side, |_, map| {
+        let from = if map.visible(a, a) {
+            a
+        } else {
+            map.path(a, a).0
+        };
+        swept(map, from, clamp(b, area, side))
+    })
 }
 #[test]
 fn hard_throw_cannot_jump_a_desktop_shortcut() {
@@ -244,22 +470,29 @@ fn hard_throw_cannot_jump_a_desktop_shortcut() {
     }
 }
 pub(super) fn safe(at: Point, area: Rect, side: i32) -> Point {
-    let (_, icons) = desktop::snapshot(area);
-    Map::new(area, side, &icons).path(at, at).0
+    with_map(area, side, |_, map| {
+        let p = clamp(at, area, side);
+        if map.visible(p, p) {
+            p
+        } else {
+            map.path(p, p).0
+        }
+    })
 }
 pub(super) fn plan(at: Point, goal: Point, area: Rect, side: i32) -> (Point, Point) {
-    let (version, icons) = desktop::snapshot(area);
-    let (start, points) = Map::new(area, side, &icons).path(at, goal);
-    let end = points.first().copied().unwrap_or(start);
-    PATH.with(|p| {
-        *p.borrow_mut() = Route {
-            points,
-            version,
-            side,
-            goal,
-        }
-    });
-    (start, end)
+    with_map(area, side, |version, map| {
+        let (start, points) = map.path(at, goal);
+        let end = points.first().copied().unwrap_or(start);
+        PATH.with(|p| {
+            *p.borrow_mut() = Route {
+                points,
+                version,
+                side,
+                goal,
+            }
+        });
+        (start, end)
+    })
 }
 pub(super) fn next(at: Point, stride: f64, side: i32) -> (Point, bool) {
     PATH.with(|slot| {
@@ -290,6 +523,22 @@ pub(super) fn changed() -> bool {
 }
 pub(super) fn goal() -> Point {
     PATH.with(|p| p.borrow().goal)
+}
+#[cfg(test)]
+pub(super) fn bench_path(
+    area: Rect,
+    side: i32,
+    icons: &[Rect],
+    from: Point,
+    to: Point,
+) -> (Point, Point) {
+    let (start, pts) = Map::new(area, side, icons).path(from, to);
+    (start, pts.first().copied().unwrap_or(start))
+}
+#[cfg(test)]
+pub(super) fn bench_swept(area: Rect, side: i32, icons: &[Rect], a: Point, b: Point) -> Point {
+    let map = Map::new(area, side, icons);
+    swept(&map, a, b)
 }
 #[cfg(test)]
 mod tests {

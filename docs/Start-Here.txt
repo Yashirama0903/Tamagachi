@@ -1,0 +1,24 @@
+Tamagachi v0.8.0  |  Windows 11 x64  |  Portable preview
+
+Right-click your old pet and choose Exit Tamagachi. Extract this ZIP
+to a new folder and open Tamagachi.exe. This build is unsigned.
+Your existing local save is reused. Choose a starter on first launch.
+
+BRING FRIENDS OUT
+Click your pet, then Show biome. Hold an unlocked animal and drag
+it out of the scene onto the desktop. Repeat for up to six pets.
+If you only have one, open Pets to see the quests that unlock more.
+
+Click a desktop friend for care. Drag it back into the scene to
+return it, or right-click an extra pet. Right-click the selected pet
+and choose Return friends to biome to keep just the selected pet.
+Closing the widget leaves your friends out. Relaunch restores them.
+
+PLAY AND FOCUS
+Rub your pet to build bond. Click Play to flick the ball, or hold
+it still before releasing to place it. Right-click the ball to stop.
+Only the starter progresses quests. Choose Pomodoro timer for focus
+and break sessions. Leave the app running for reminders.
+
+The selected pet's right-click menu works even without a tray icon.
+Your save stays in %LOCALAPPDATA%\Tamagachi\care.sqlite3.

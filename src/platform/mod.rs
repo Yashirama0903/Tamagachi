@@ -3,6 +3,7 @@
 mod biome;
 mod desktop;
 mod focus;
+mod friends;
 mod meadow;
 mod routines;
 const CLOCK: usize = 8;
@@ -97,6 +98,8 @@ struct State {
     size: usize,
     side: i32,
     pose: Pose,
+    sparkle: u8,
+    sparkle_tick: u8,
     grab: Option<Grab>,
 }
 thread_local! {static STATE:Cell<State>=Cell::new(State::default());}
@@ -223,7 +226,17 @@ unsafe fn arm(h: Handle) {
         Pose::Bounce(_) => 86,
         Pose::Hungry(_) => 320,
         Pose::Rub(_) => 141,
-        _ => [1800, 1420, 1200, 2400, 1650, 1320][s.kind as usize],
+        Pose::Groom(..) => 130,
+        _ => {
+            let shiny = s
+                .profile
+                .is_some_and(|p| crate::sprite::is_shiny(p.seed, s.kind));
+            if shiny {
+                480
+            } else {
+                [1800, 1420, 1200, 2400, 1650, 1320][s.kind as usize]
+            }
+        }
     };
     SetTimer(h, ANIMATE, delay, 0);
 }
@@ -324,6 +337,9 @@ unsafe fn drop_pet(h: Handle) {
             s.rest_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(6));
         }
     });
+    if g.moved && friends::inside(cursor()) && friends::return_selected() {
+        return;
+    }
     let p = pos(h);
     let side = state().side;
     let at = route::safe(p, monitor(center(p, side)).work, side);
@@ -414,6 +430,7 @@ unsafe fn choose(h: Handle, kind: Species) {
         panel::paint(h);
         return;
     }
+    friends::selected(old.kind, kind);
     if old.profile.is_none() {
         ShowWindow(h, SW_SHOWNOACTIVATE);
         SetTimer(h, DISMISS, 10000, 0);
@@ -439,6 +456,7 @@ unsafe fn choose(h: Handle, kind: Species) {
         },
     );
     arm(h);
+    focus::tick(h);
     panel::paint(h);
 }
 unsafe fn act(h: Handle, action: Action) {
@@ -560,9 +578,16 @@ unsafe fn animate(h: Handle) {
     if s.clock.active() {
         return;
     }
+    let shiny = s
+        .profile
+        .is_some_and(|p| crate::sprite::is_shiny(p.seed, s.kind));
+    if shiny {
+        edit(|s| s.sparkle = s.sparkle.wrapping_add(1) % 6);
+    }
     let next = match s.pose {
         Pose::Eat(i, t) if i < 7 => Pose::Eat(i + 1, t),
         Pose::Eat(..) => Pose::Happy,
+        Pose::Groom(g, i) if i < 15 => Pose::Groom(g, i + 1),
         Pose::Rub(i) if i < 6 => Pose::Rub(i + 1),
         Pose::Nap(i) if i < 7 => Pose::Nap(i + 1),
         Pose::Wag(i) if i < 7 => Pose::Wag(i + 1),
@@ -594,6 +619,15 @@ unsafe fn animate(h: Handle) {
                 SetTimer(h, ANIMATE, 10000, 0);
                 return;
             }
+            if shiny {
+                let tick = s.sparkle_tick.wrapping_add(1) % 3;
+                edit(|s| s.sparkle_tick = tick);
+                if tick != 0 {
+                    draw(h, pos(h), s.side, Pose::Idle);
+                    arm(h);
+                    return;
+                }
+            }
             edit(|s| {
                 s.care.advance(now());
                 s.cycle = s.cycle.wrapping_add(1)
@@ -612,14 +646,15 @@ unsafe fn animate(h: Handle) {
                     {
                         roam(h)
                     }
-                    2 | 7 => Pose::Bounce(0),
+                    2 | 6 => s.kind.groom((s.cycle / 9) * 2 + u32::from(step == 6), 0),
+                    7 => Pose::Bounce(0),
                     1 | 4 => match progress::nature(s.kind).signature {
                         PoseKind::Wag => Pose::Wag(0),
                         PoseKind::Leap => Pose::Bounce(0),
                         PoseKind::Nap => Pose::Nap(0),
                         PoseKind::Watch => Pose::Blink,
                     },
-                    3 | 6 => Pose::Blink,
+                    3 => Pose::Blink,
                     _ => Pose::Wag(0),
                 }
             }
@@ -674,6 +709,7 @@ unsafe fn show(h: Handle, visible: bool) {
         panel::close()
     }
     edit(|s| s.hidden = !visible);
+    friends::sync();
     if visible {
         reposition(h, false, GetDpiForWindow(h));
         ShowWindow(h, SW_SHOWNOACTIVATE);
@@ -706,6 +742,10 @@ unsafe fn command(h: Handle, id: u32) {
         fetch::stop();
     }
     match id {
+        61 => {
+            friends::clear(true);
+            return;
+        }
         60 => {
             panel::close();
             biome::toggle();
@@ -879,6 +919,9 @@ unsafe fn command(h: Handle, id: u32) {
     {
         SetTimer(h, DISMISS, 12000, 0);
     }
+    if matches!(id, 2..=6 | 14 | 15 | 18) {
+        friends::sync();
+    }
     if matches!(id, 4..=6 | 14 | 15 | 18) {
         store_care();
     }
@@ -907,6 +950,9 @@ unsafe fn build_menu(s: State) -> Handle {
             if biome::bounds().is_some() { 8 } else { 0 },
             "&Biome widget",
         );
+        if friends::any() {
+            item(61, 0, "Return friends to biome");
+        }
         item(50, if !s.clock.quiet { 8 } else { 0 }, "Care reminders");
         item(0, 0x800, "");
         item(24, 0, "&Care and stats");
@@ -1064,6 +1110,7 @@ unsafe extern "system" fn window(h: Handle, msg: u32, wp: usize, lp: isize) -> i
         2 => {
             // WM_DESTROY
             biome::close();
+            friends::clear(false);
             edit(|st| st.ready = false);
             notify(h, 2);
             if s.class_icon != s.icon {
@@ -1189,6 +1236,7 @@ unsafe fn open() -> Result<Handle, &'static str> {
         layer(h);
         arm(h);
         biome::restore();
+        friends::restore();
         if state().clock.active() {
             SetTimer(h, CLOCK, 1000, 0);
             focus::tick(h);

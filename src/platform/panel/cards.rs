@@ -265,7 +265,8 @@ impl Paper {
                 }
             }
         }
-        self.portrait(s.kind, if tall { 245 } else { 222 }, floor - 44, 1);
+        let seed = s.profile.map_or(0, |p| p.seed);
+        self.portrait(s.kind, seed, if tall { 245 } else { 222 }, floor - 44, 1);
     }
     unsafe fn chip(&self, b: Button, label: &str, bg: u32, fg: u32, size: i32) {
         let Button(id, x, y, w, h) = b;

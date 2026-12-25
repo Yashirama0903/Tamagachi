@@ -33,6 +33,9 @@ pub(super) struct Game {
     lift: (f64, f64),
     frame: u32,
     zoom: f64,
+    roll: f64,
+    roll_vel: f64,
+    ball_phase: u8,
 }
 impl Game {
     fn new(origin: Point, side: i32, court: Rect, dpi: u32) -> Self {
@@ -57,12 +60,19 @@ impl Game {
             lift: (0., 0.),
             frame: 0,
             zoom: dpi as f64 / 96.,
+            roll: 0.,
+            roll_vel: 0.,
+            ball_phase: 0,
         };
         g.park();
         g
     }
+    fn ball_phase(self) -> u8 {
+        (self.roll.rem_euclid(12.0) as u8) % 12
+    }
     fn park(&mut self) {
         self.stage = Stage::Ready;
+        self.roll_vel = 0.;
         // Leave a gap for grabbing the ball even beside a column of icons.
         let d = self.diameter;
         let side = self.side;
@@ -117,12 +127,14 @@ impl Game {
         };
         self.vx = 0.;
         self.vy = 0.;
+        self.roll_vel = 0.;
         self.last = Instant::now();
     }
     fn follow(&mut self, p: Point, dt: f64) {
         // Estimate momentum from the original bounded mouse samples, just
         // like v0.4. The visible ball can be nudged off an icon independently.
         let Point { x, y } = self.pointer;
+        let prev_x = self.x;
         let from = self.at();
         self.x = (p.x + self.offset.x) as f64;
         self.y = (p.y + self.offset.y) as f64;
@@ -134,6 +146,7 @@ impl Game {
         );
         self.x = safe.x as f64;
         self.y = safe.y as f64;
+        self.roll += (self.x - prev_x) / (self.diameter as f64 * 0.45).max(1.0);
         let factor = 1. - (-dt / 0.052).exp();
         self.vx += ((self.pointer.x - x) as f64 / dt - self.vx) * factor;
         self.vy += ((self.pointer.y - y) as f64 / dt - self.vy) * factor;
@@ -193,6 +206,13 @@ impl Game {
             self.runner = route::plan(self.runner, want, self.court, self.side).0;
         }
         (self.x, self.y) = self.lift;
+        let dir = if (self.landing.x as f64 - self.lift.0) < -1.0 {
+            -1.0
+        } else {
+            1.0
+        };
+        let dist = (self.landing.x as f64 - self.lift.0).hypot(self.landing.y as f64 - self.lift.1);
+        self.roll_vel = dir * (dist / 26.0).clamp(5.0, 14.0);
     }
     fn advance(&mut self, dt: f64, speed: f64) -> bool {
         if !matches!(
@@ -212,6 +232,8 @@ impl Game {
             }
         }
         if self.stage == Stage::Flying {
+            let prev_x = self.x;
+            let prev_y = self.y;
             let from = self.at();
             self.air += dt;
             let t = (self.air / 0.53).min(1.);
@@ -263,13 +285,27 @@ impl Game {
                 self.runner = route::plan(self.runner, want, self.court, self.side).0;
                 self.stage = Stage::Chasing;
             }
+            let dx = self.x - prev_x;
+            let dy = self.y - prev_y;
+            let step_px = if dx.abs() >= 0.25 {
+                dx
+            } else {
+                dy.abs() * if self.roll_vel < 0.0 { -0.5 } else { 0.5 }
+            };
+            self.roll += step_px / (self.diameter as f64 * 0.28).max(1.0);
             if t >= 1. {
-                self.stage = Stage::Chasing
+                self.stage = Stage::Chasing;
             }
         } else if self.stage == Stage::Chasing {
             self.air += dt;
             self.x = self.landing.x as f64;
             self.y = self.landing.y as f64;
+            if self.roll_vel.abs() >= 0.12 {
+                self.roll += self.roll_vel * dt;
+                self.roll_vel *= (-dt * 4.2).exp();
+            } else {
+                self.roll_vel = 0.0;
+            }
         }
         let (at, done) = route::next(self.runner, speed * self.zoom * dt, self.side);
         self.runner = at;
@@ -278,9 +314,11 @@ impl Game {
             let (_, home) = route::plan(at, self.origin, self.court, self.side);
             self.origin = home;
         } else if self.stage == Stage::Returning {
+            let prev_x = self.x;
             self.x = (at.x + self.side / 2) as f64;
             self.y = (at.y + self.side * 2 / 3) as f64;
             self.bound();
+            self.roll += (self.x - prev_x) / (self.diameter as f64 * 0.35).max(1.0);
             if done {
                 self.park();
                 return true;
@@ -289,10 +327,16 @@ impl Game {
         false
     }
 }
-// As in v0.3, move one fixed sprite through every stage of fetch.
-unsafe fn place(g: Game) {
+// Move the ball and update its rolling frame whenever its rotation phase changes.
+unsafe fn place(g: &mut Game) {
     let p = g.at();
-    SetWindowPos(state().ball, -1, p.x, p.y, 0, 0, 0x11);
+    let phase = g.ball_phase();
+    if phase != g.ball_phase {
+        g.ball_phase = phase;
+        drawing::present(state().ball, g.diameter, Pose::BallRoll(phase), p);
+    } else {
+        SetWindowPos(state().ball, -1, p.x, p.y, 0, 0, 0x11);
+    }
 }
 unsafe fn take(p: Point) {
     let s = state();
@@ -319,8 +363,8 @@ unsafe fn follow(p: Point, release: bool) {
                 SetTimer(s.owner, PLAY, 25, 0);
             }
         }
+        place(&mut g);
         edit(|s| s.game = Some(g));
-        place(g);
     }
 }
 pub(super) unsafe fn tick(h: Handle) {
@@ -339,7 +383,6 @@ pub(super) unsafe fn tick(h: Handle) {
     let s = state();
     let speed = progress::speed(s.kind, s.profile.map_or(0, |p| p.seed));
     let done = g.advance(dt, speed);
-    edit(|s| s.game = Some(g));
     let at = g.runner;
     if done {
         KillTimer(h, PLAY);
@@ -354,7 +397,8 @@ pub(super) unsafe fn tick(h: Handle) {
             SetWindowPos(h, 0, at.x, at.y, 0, 0, MOVE_ONLY);
         }
     }
-    place(g)
+    place(&mut g);
+    edit(|s| s.game = Some(g));
 }
 unsafe extern "system" fn ball_proc(h: Handle, msg: u32, wp: usize, lp: isize) -> isize {
     match msg {
@@ -407,7 +451,7 @@ pub(super) unsafe fn start(h: Handle) {
     let ball = if s.ball == 0 { create() } else { s.ball };
     let work = monitor(center(pos(h), s.side)).work;
     let at = route::safe(pos(h), work, s.side);
-    let g = Game::new(at, s.side, work, GetDpiForWindow(h));
+    let mut g = Game::new(at, s.side, work, GetDpiForWindow(h));
     if ball == 0 || !drawing::present(ball, g.diameter, Pose::Ball, g.at()) {
         edit(|s| s.note = "Ball unavailable. Try Play again.");
         panel::open(h);
@@ -424,7 +468,8 @@ pub(super) unsafe fn start(h: Handle) {
     panel::open(h);
     SetTimer(h, END_FETCH, 15000, 0);
     ShowWindow(ball, SW_SHOWNOACTIVATE);
-    place(g);
+    place(&mut g);
+    edit(|s| s.game = Some(g));
 }
 pub(super) unsafe fn stop() {
     let s = state();

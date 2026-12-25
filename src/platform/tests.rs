@@ -336,6 +336,11 @@ fn live_overlay() {
         edit(|s| *s = State::default());
         let again = open().unwrap();
         assert_eq!(names::label(Species::RedPanda), "Scout");
+        assert!(friends::any(), "companion restored with the save");
+        command(again, 61);
+        assert!(!friends::any());
+        friends::restore();
+        assert!(!friends::any(), "returned companions stay in the biome");
         command(again, 24);
         command(again, 28);
         assert_eq!(names::label(state().kind), "Scout");
@@ -396,4 +401,108 @@ fn desktop_tray() {
         std::fs::remove_file(crate::save::path().unwrap()).unwrap();
         assert!(registered, "Shell did not accept tray icon");
     }
+}
+
+#[test]
+#[ignore = "micro-benchmark"]
+fn perf_bench() {
+    use std::time::Instant;
+    // 1. Sprite render + scale (144x144, 2000 frames across trot/idle/wag)
+    let mut out = vec![0u32; 144 * 144];
+    let t0 = Instant::now();
+    let mut sink = 0u64;
+    for i in 0..2000u32 {
+        let pose = match i % 10 {
+            0 => Pose::Idle,
+            1 => Pose::Blink,
+            _ => Pose::Trot((i % 24) as u8, i % 2 == 0),
+        };
+        let kind = Species::ALL[(i % 6) as usize];
+        crate::sprite::scaled_pet(pose, 144, &mut out, kind);
+        sink = sink.wrapping_add(out[72 * 144 + 72] as u64);
+    }
+    let sprite_ms = t0.elapsed().as_secs_f64() * 1000.0;
+
+    // 2. Meadow landscape + 6 residents (500 animated frames)
+    let mut p = Profile::new(Species::RedPanda, Care::default());
+    p.catches = 5;
+    p.strokes = 12;
+    p.bond = 90;
+    p.meals = 10;
+    p.best = 7;
+    let t1 = Instant::now();
+    for frame in 0..500u32 {
+        let mut s = meadow::landscape_fit(1, 1, frame, 334, 246);
+        s.fit_residents(p, frame, 334, 246);
+        sink = sink.wrapping_add(s.pixels[1000] as u64);
+    }
+    let meadow_ms = t1.elapsed().as_secs_f64() * 1000.0;
+
+    // 3. Route pathfinding & swept collision (36 desktop icons, 100 detours + 2000 swept checks)
+    let area = Rect {
+        left: 11,
+        top: 11,
+        right: 1909,
+        bottom: 1004,
+    };
+    let mut icons = Vec::new();
+    for x in 0..4 {
+        for y in 0..9 {
+            icons.push(Rect {
+                left: x * 95 + 1,
+                top: y * 117 + 4,
+                right: x * 95 + 93,
+                bottom: y * 117 + 109,
+            });
+        }
+    }
+    let t2 = Instant::now();
+    for i in 0..100i32 {
+        let from = Point {
+            x: 120 + (i % 5) * 20,
+            y: 200 + (i % 7) * 50,
+        };
+        let to = Point {
+            x: 1500 - (i % 5) * 60,
+            y: 740 - (i % 6) * 40,
+        };
+        let (s, e) = route::bench_path(area, 120, &icons, from, to);
+        sink = sink.wrapping_add((s.x + e.x) as u64);
+    }
+    let route_ms = t2.elapsed().as_secs_f64() * 1000.0;
+
+    let t3 = Instant::now();
+    for i in 0..2000i32 {
+        let a = Point {
+            x: 450,
+            y: 150 + (i % 600),
+        };
+        let b = Point {
+            x: 20,
+            y: 300 + (i % 400),
+        };
+        let hit = route::bench_swept(area, 45, &icons, a, b);
+        sink = sink.wrapping_add((hit.x + hit.y) as u64);
+    }
+    let swept_ms = t3.elapsed().as_secs_f64() * 1000.0;
+
+    // 4. SQLite read throughput (100 reads)
+    let db = std::env::temp_dir().join(format!("tamagachi-bench-{}.sqlite3", std::process::id()));
+    let _ = std::fs::remove_file(&db);
+    crate::save::store(&db, p, Care::default()).unwrap();
+    let t4 = Instant::now();
+    for _ in 0..100 {
+        let c = crate::save::access(&db, 0).unwrap().unwrap();
+        let pr = crate::save::profile(&db).unwrap().unwrap();
+        sink = sink.wrapping_add(c.full as u64 + pr.bond as u64);
+    }
+    let sqlite_ms = t4.elapsed().as_secs_f64() * 1000.0;
+    let _ = std::fs::remove_file(&db);
+
+    println!("BENCH sprite_2000_ms={sprite_ms:.2}");
+    println!("BENCH meadow_500_ms={meadow_ms:.2}");
+    println!("BENCH route_100_ms={route_ms:.2}");
+    println!("BENCH swept_2000_ms={swept_ms:.2}");
+    println!("BENCH sqlite_200_ms={sqlite_ms:.2}");
+    println!("BENCH sink={sink}");
 }

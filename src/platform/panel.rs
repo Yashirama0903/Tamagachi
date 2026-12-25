@@ -87,24 +87,22 @@ impl Paper {
         center: bool,
         msg: &str,
     ) {
-        let font = CreateFontW(
-            -self.px(size),
-            0,
-            0,
-            0,
-            if bold { 700 } else { 500 },
-            0,
-            0,
-            0,
-            1,
-            0,
-            0,
-            4,
-            0,
-            wide("Segoe UI").as_ptr(),
-        );
-        let old = SelectObject(self.dc, font);
         let chars = wide(msg);
+        self.text_wide(x, y, w, size, color, bold, center, &chars);
+    }
+    unsafe fn text_wide(
+        &self,
+        x: i32,
+        y: i32,
+        w: i32,
+        size: i32,
+        color: u32,
+        bold: bool,
+        center: bool,
+        chars: &[u16],
+    ) {
+        let font = cached_font(self.px(size), bold);
+        let old = SelectObject(self.dc, font);
         let mut size_px = Point::default();
         if size > 11
             && GetTextExtentPoint32W(
@@ -116,8 +114,7 @@ impl Paper {
             && size_px.x > self.px(w)
         {
             SelectObject(self.dc, old);
-            DeleteObject(font);
-            self.text(x, y + 1, w, size - 2, color, bold, center, msg);
+            self.text_wide(x, y + 1, w, size - 2, color, bold, center, chars);
             return;
         }
         SetTextColor(self.dc, rgb(color));
@@ -129,13 +126,12 @@ impl Paper {
         };
         DrawTextW(
             self.dc,
-            wide(msg).as_ptr(),
-            -1,
+            chars.as_ptr(),
+            (chars.len() - 1) as i32,
             &mut rect,
             0x20 | 4 | 0x800 | 0x8000 | center as u32,
         );
         SelectObject(self.dc, old);
-        DeleteObject(font);
     }
     unsafe fn icon(&self, x: i32, y: i32, index: usize) {
         let img = crate::sprite::symbol(index);
@@ -154,8 +150,8 @@ impl Paper {
             }
         }
     }
-    unsafe fn portrait(&self, kind: Species, x: i32, y: i32, mag: i32) {
-        let img = crate::sprite::render(Pose::Idle, kind);
+    unsafe fn portrait(&self, kind: Species, seed: u32, x: i32, y: i32, mag: i32) {
+        let img = crate::sprite::render_styled(Pose::Idle, kind, seed, 0);
         for (j, row) in img.iter().enumerate() {
             let mut start = 0;
             while start < 48 {
@@ -180,18 +176,38 @@ impl Paper {
     }
     unsafe fn detail(&self, s: State, k: Species) {
         let nature = progress::nature(k);
+        let unlocked = s.profile.is_some_and(|p| p.allowed(k));
+        let seed = if unlocked {
+            s.profile.map_or(0, |p| p.seed)
+        } else {
+            0
+        };
+        let shiny = crate::sprite::is_shiny(seed, k);
+        let coat = crate::sprite::pattern(seed, k).label();
         self.rect(16, 53, 304, 101, 15, 0xffeed0);
-        self.portrait(k, 21, 54, 2);
-        self.text(127, 63, 182, 19, INK, true, false, &names::label(k));
+        self.portrait(k, seed, 21, 54, 2);
+        let title = if shiny {
+            format!("{} ★", names::label(k))
+        } else {
+            names::label(k)
+        };
+        self.text(127, 63, 182, 19, INK, true, false, &title);
+        let subtitle = if unlocked && shiny {
+            format!("{} · {} · Shiny {}", k.label(), nature.name, coat)
+        } else if unlocked {
+            format!("{} · {} · {}", k.label(), nature.name, coat)
+        } else {
+            format!("{}  ·  {}", k.label(), nature.name)
+        };
         self.text(
             127,
             93,
-            182,
+            186,
             14,
-            GREEN,
+            if shiny { 0xb56b00 } else { GREEN },
             true,
             false,
-            &format!("{}  ·  {}", k.label(), nature.name),
+            &subtitle,
         );
         if s.profile.is_none_or(|p| p.allowed(k)) {
             self.rect(126, 120, 145, 26, 12, 0xfffaf0);
@@ -447,12 +463,19 @@ impl Paper {
                         0xfff4de
                     },
                 );
-                self.portrait(k, x + 24, y + 3, 1);
+                let tile_seed = if !locked {
+                    s.profile.map_or(0, |p| p.seed)
+                } else {
+                    0
+                };
+                self.portrait(k, tile_seed, x + 24, y + 3, 1);
                 if locked {
                     self.rect(x + 77, y + 9, 10, 12, 5, 0x776381);
                     self.rect(x + 79, y + 11, 6, 8, 3, 0xf1edf3);
                     self.rect(x + 75, y + 15, 14, 10, 3, 0x776381);
                     self.rect(x + 81, y + 18, 2, 4, 1, PAPER);
+                } else if crate::sprite::is_shiny(tile_seed, k) {
+                    self.text(x + 74, y + 5, 16, 14, 0xd48b00, true, true, "★");
                 }
                 self.text(x, y + 48, 96, 14, INK, true, true, k.label());
                 self.text(
@@ -531,142 +554,334 @@ pub fn hit(x: i32, y: i32) -> u32 {
     }
     0
 }
+struct DibCache {
+    w: i32,
+    h: i32,
+    dc: Handle,
+    bmp: Handle,
+    old: Handle,
+    bits: *mut u32,
+}
+impl Drop for DibCache {
+    fn drop(&mut self) {
+        if self.dc != 0 {
+            unsafe {
+                SelectObject(self.dc, self.old);
+                DeleteObject(self.bmp);
+                DeleteDC(self.dc);
+            }
+        }
+    }
+}
+impl DibCache {
+    const fn empty() -> Self {
+        Self {
+            w: 0,
+            h: 0,
+            dc: 0,
+            bmp: 0,
+            old: 0,
+            bits: std::ptr::null_mut(),
+        }
+    }
+    unsafe fn ensure(&mut self, w: i32, h: i32) -> bool {
+        if self.w == w && self.h == h && self.dc != 0 && !self.bits.is_null() {
+            return true;
+        }
+        if self.dc != 0 {
+            SelectObject(self.dc, self.old);
+            DeleteObject(self.bmp);
+            DeleteDC(self.dc);
+            *self = Self::empty();
+        }
+        let dc = CreateCompatibleDC(0);
+        if dc == 0 {
+            return false;
+        }
+        let header = Dib {
+            size: 40,
+            width: w,
+            height: -h,
+            planes: 1,
+            depth: 32,
+            rest: [0; 6],
+        };
+        let mut bits = std::ptr::null_mut::<u32>();
+        let bmp = CreateDIBSection(dc, &header, 0, &mut bits, 0, 0);
+        if bmp == 0 || bits.is_null() {
+            DeleteObject(bmp);
+            DeleteDC(dc);
+            return false;
+        }
+        let old = SelectObject(dc, bmp);
+        SelectObject(dc, GetStockObject(18));
+        SelectObject(dc, GetStockObject(8));
+        SetBkMode(dc, 1);
+        self.w = w;
+        self.h = h;
+        self.dc = dc;
+        self.bmp = bmp;
+        self.old = old;
+        self.bits = bits;
+        true
+    }
+}
+
+struct FontCache(Vec<((i32, bool), Handle)>);
+impl Drop for FontCache {
+    fn drop(&mut self) {
+        for &(_, h) in &self.0 {
+            unsafe {
+                DeleteObject(h);
+            }
+        }
+    }
+}
+
+struct BiomeChromeCache {
+    geom_key: (i32, i32, u32),
+    margins: Vec<i32>,
+    x_map: Vec<u16>,
+    sy_map: Vec<i32>,
+    chrome_key: (
+        i32,
+        i32,
+        u32,
+        &'static str,
+        &'static str,
+        Species,
+        String,
+        bool,
+    ),
+    chrome_pixels: Vec<(u32, u32)>,
+    valid: bool,
+}
+impl BiomeChromeCache {
+    const fn empty() -> Self {
+        Self {
+            geom_key: (0, 0, 0),
+            margins: Vec::new(),
+            x_map: Vec::new(),
+            sy_map: Vec::new(),
+            chrome_key: (0, 0, 0, "", "", Species::RedPanda, String::new(), false),
+            chrome_pixels: Vec::new(),
+            valid: false,
+        }
+    }
+}
+
+thread_local! {
+    static FONTS: std::cell::RefCell<FontCache> = const { std::cell::RefCell::new(FontCache(Vec::new())) };
+    static PANEL_DIB: std::cell::RefCell<DibCache> = const { std::cell::RefCell::new(DibCache::empty()) };
+    static BIOME_DIB: std::cell::RefCell<DibCache> = const { std::cell::RefCell::new(DibCache::empty()) };
+    static BIOME_CHROME: std::cell::RefCell<BiomeChromeCache> = const { std::cell::RefCell::new(BiomeChromeCache::empty()) };
+}
+
+unsafe fn cached_font(px: i32, bold: bool) -> Handle {
+    FONTS.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        if let Some(&(_, h)) = cache.0.iter().find(|&&(k, _)| k == (px, bold)) {
+            return h;
+        }
+        static FACE: [u16; 9] = [
+            b'S' as u16,
+            b'e' as u16,
+            b'g' as u16,
+            b'o' as u16,
+            b'e' as u16,
+            b' ' as u16,
+            b'U' as u16,
+            b'I' as u16,
+            0,
+        ];
+        let h = CreateFontW(
+            -px,
+            0,
+            0,
+            0,
+            if bold { 700 } else { 500 },
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            4,
+            0,
+            FACE.as_ptr(),
+        );
+        cache.0.push(((px, bold), h));
+        h
+    })
+}
+
 pub(super) unsafe fn landscape(h: Handle, r: Rect, scene: &meadow::Scene, profile: Profile) {
     use meadow::W;
     let w = r.right - r.left;
     let height = r.bottom - r.top;
     let dpi = GetDpiForWindow(h).max(96);
-    let dc = CreateCompatibleDC(0);
-    if dc == 0 {
-        return;
-    }
-    let header = Dib {
-        size: 40,
-        width: w,
-        height: -height,
-        planes: 1,
-        depth: 32,
-        rest: [0; 6],
-    };
-    let mut bits = std::ptr::null_mut::<u32>();
-    let bmp = CreateDIBSection(dc, &header, 0, &mut bits, 0, 0);
-    if bmp == 0 || bits.is_null() {
-        DeleteDC(dc);
-        return;
-    }
-    let old = SelectObject(dc, bmp);
-    SelectObject(dc, GetStockObject(18));
-    SelectObject(dc, GetStockObject(8));
-    SetBkMode(dc, 1);
-    let radius = scale(17, dpi);
-    for y in 0..height {
-        let sy = y * 164 / (height - scale(biome::FOOT, dpi)).max(1);
-        let dy = (radius - y.min(height - y - 1)).max(0);
-        let margin = radius - ((radius * radius - dy * dy) as f64).sqrt() as i32;
-        let row = std::slice::from_raw_parts_mut(bits.add((y * w) as usize), w as usize);
-        for (i, pixel) in row.iter_mut().enumerate() {
-            let x = i as i32;
-            let edge = x.min(w - 1 - x);
-            *pixel = if edge < margin {
-                0
-            } else if edge < margin + 2 || y < 2 || y >= height - 2 {
-                0x262336
-            } else if sy >= 164 {
-                0x242439
-            } else {
-                scene.pixels[(sy * W + x * W / w) as usize]
-            };
-        }
-    }
-    let paper = Paper { dc, dpi };
-    paper.rect(11, 11, 144, 28, 14, 0x242439);
-    for x in [22, 26] {
-        for y in [20, 24, 28] {
-            paper.rect(x, y, 2, 2, 1, 0xbfb8d4)
-        }
-    }
-    paper.text(
-        34,
-        13,
-        112,
-        13,
-        0xfff3d7,
-        true,
-        true,
-        &format!("{}  ·  {}", scene.season, scene.light),
-    );
-    let logical_w = (w * 96 + dpi as i32 / 2) / dpi as i32;
-    let footer = (height * 96 + dpi as i32 / 2) / dpi as i32 - biome::FOOT;
-    paper.rect(logical_w - 40, 11, 28, 28, 14, 0x242439);
-    paper.text(logical_w - 40, 11, 28, 18, 0xfff3d7, false, true, "×");
-    paper.rect(14, footer + 14, 8, 8, 4, 0xffcf68);
-    paper.text(
-        29,
-        footer + 6,
-        99,
-        14,
-        0xfff3d7,
-        true,
-        false,
-        &names::label(profile.active),
-    );
+    let active_name = names::label(profile.active);
     let many = scene.hits.iter().flatten().count() > 1;
-    let label = match (many, logical_w >= 325) {
-        (true, true) => "Tap a pet to switch   ·   Pets ›",
-        (false, true) => "Unlock friends   ·   Quests ›",
-        (true, false) => "Pets ›",
-        (false, false) => "Quests ›",
-    };
-    paper.text(
-        130,
-        footer + 7,
-        logical_w - 154,
-        12,
-        0xcbf5e5,
-        true,
-        true,
-        label,
-    );
-    for j in 0..3 {
-        for i in 0..3 - j {
-            paper.rect(
-                logical_w - 12 - i * 4,
-                footer + 24 - j * 4,
-                2,
-                2,
-                1,
-                0xada9c3,
+
+    BIOME_DIB.with(|dib_cell| {
+        let mut dib = dib_cell.borrow_mut();
+        if !dib.ensure(w, height) {
+            return;
+        }
+        BIOME_CHROME.with(|ch_cell| {
+            let mut ch = ch_cell.borrow_mut();
+            if ch.geom_key != (w, height, dpi) {
+                ch.geom_key = (w, height, dpi);
+                ch.margins.clear();
+                ch.sy_map.clear();
+                ch.x_map.clear();
+                let radius = scale(17, dpi);
+                let art_h = (height - scale(biome::FOOT, dpi)).max(1);
+                for y in 0..height {
+                    let dy = (radius - y.min(height - y - 1)).max(0);
+                    ch.margins
+                        .push(radius - ((radius * radius - dy * dy) as f64).sqrt() as i32);
+                    ch.sy_map.push(y * 164 / art_h);
+                }
+                for x in 0..w {
+                    ch.x_map.push((x * W / w) as u16);
+                }
+                ch.valid = false;
+            }
+            let want_chrome = (
+                w,
+                height,
+                dpi,
+                scene.season,
+                scene.light,
+                profile.active,
+                active_name.clone(),
+                many,
             );
-        }
-    }
-    GdiFlush();
-    for c in std::slice::from_raw_parts_mut(bits, (w * height) as usize) {
-        if *c != 0 {
-            *c |= 0xff000000;
-        }
-    }
-    #[cfg(test)]
-    if let Ok(folder) = std::env::var("TAMAGACHI_PREVIEW") {
-        let bytes = std::slice::from_raw_parts(bits.cast::<u8>(), (w * height * 4) as usize);
-        std::fs::write(format!("{folder}/{}-{w}x{height}.raw", scene.season), bytes).unwrap();
-    }
-    UpdateLayeredWindow(
-        h,
-        0,
-        &Point {
-            x: r.left,
-            y: r.top,
-        },
-        &Point { x: w, y: height },
-        dc,
-        &Point::default(),
-        0,
-        &[0, 0, 255, 1],
-        2,
-    );
-    SelectObject(dc, old);
-    DeleteObject(bmp);
-    DeleteDC(dc);
+            if !ch.valid || ch.chrome_key != want_chrome {
+                // Render static chrome once into the DIB on a zeroed background and extract non-zero pixels.
+                let total = (w * height) as usize;
+                std::ptr::write_bytes(dib.bits, 0, total);
+                let paper = Paper { dc: dib.dc, dpi };
+                paper.rect(11, 11, 144, 28, 14, 0x242439);
+                for x in [22, 26] {
+                    for y in [20, 24, 28] {
+                        paper.rect(x, y, 2, 2, 1, 0xbfb8d4);
+                    }
+                }
+                paper.text(
+                    34,
+                    13,
+                    112,
+                    13,
+                    0xfff3d7,
+                    true,
+                    true,
+                    &format!("{}  ·  {}", scene.season, scene.light),
+                );
+                let logical_w = (w * 96 + dpi as i32 / 2) / dpi as i32;
+                let footer = (height * 96 + dpi as i32 / 2) / dpi as i32 - biome::FOOT;
+                paper.rect(logical_w - 40, 11, 28, 28, 14, 0x242439);
+                paper.text(logical_w - 40, 11, 28, 18, 0xfff3d7, false, true, "×");
+                paper.rect(14, footer + 14, 8, 8, 4, 0xffcf68);
+                paper.text(29, footer + 6, 99, 14, 0xfff3d7, true, false, &active_name);
+                let label = match (many, logical_w >= 325) {
+                    (true, true) => "Drag pets out  ·  Quests ›",
+                    (false, true) => "Unlock friends   ·   Quests ›",
+                    (true, false) => "Drag pets out",
+                    (false, false) => "Quests ›",
+                };
+                paper.text(
+                    130,
+                    footer + 7,
+                    logical_w - 154,
+                    12,
+                    0xcbf5e5,
+                    true,
+                    true,
+                    label,
+                );
+                for j in 0..3 {
+                    for i in 0..3 - j {
+                        paper.rect(
+                            logical_w - 12 - i * 4,
+                            footer + 24 - j * 4,
+                            2,
+                            2,
+                            1,
+                            0xada9c3,
+                        );
+                    }
+                }
+                GdiFlush();
+                ch.chrome_pixels.clear();
+                let buf = std::slice::from_raw_parts(dib.bits, total);
+                for (idx, &px) in buf.iter().enumerate() {
+                    if px != 0 {
+                        ch.chrome_pixels.push((idx as u32, px | 0xff000000));
+                    }
+                }
+                ch.chrome_key = want_chrome;
+                ch.valid = true;
+            }
+
+            // Blit scaled landscape directly with opaque alpha; zero GDI calls on steady-state frames!
+            let w_u = w as usize;
+            let buf = std::slice::from_raw_parts_mut(dib.bits, (w * height) as usize);
+            for y in 0..height {
+                let yu = y as usize;
+                let sy = ch.sy_map[yu];
+                let margin = ch.margins[yu];
+                let row = &mut buf[yu * w_u..(yu + 1) * w_u];
+                let m = (margin.max(0) as usize).min(w_u);
+                let m_end = w_u.saturating_sub(m);
+                if m > 0 {
+                    row[..m].fill(0);
+                    row[m_end..].fill(0);
+                }
+                if y < 2 || y >= height - 2 {
+                    row[m..m_end].fill(0xff262336);
+                } else {
+                    let inner_l = (m + 2).min(m_end);
+                    let inner_r = m_end.saturating_sub(2).max(inner_l);
+                    row[m..inner_l].fill(0xff262336);
+                    row[inner_r..m_end].fill(0xff262336);
+                    if sy >= 164 {
+                        row[inner_l..inner_r].fill(0xff242439);
+                    } else {
+                        let src_row = &scene.pixels[(sy * W) as usize..((sy + 1) * W) as usize];
+                        for x in inner_l..inner_r {
+                            row[x] = src_row[ch.x_map[x] as usize] | 0xff000000;
+                        }
+                    }
+                }
+            }
+            for &(idx, px) in &ch.chrome_pixels {
+                buf[idx as usize] = px;
+            }
+            #[cfg(test)]
+            if let Ok(folder) = std::env::var("TAMAGACHI_PREVIEW") {
+                let bytes =
+                    std::slice::from_raw_parts(dib.bits.cast::<u8>(), (w * height * 4) as usize);
+                std::fs::write(format!("{folder}/{}-{w}x{height}.raw", scene.season), bytes)
+                    .unwrap();
+            }
+            UpdateLayeredWindow(
+                h,
+                0,
+                &Point {
+                    x: r.left,
+                    y: r.top,
+                },
+                &Point { x: w, y: height },
+                dib.dc,
+                &Point::default(),
+                0,
+                &[0, 0, 255, 1],
+                2,
+            );
+        });
+    });
 }
 pub unsafe fn paint(h: Handle) {
     let s = state();
@@ -692,85 +907,65 @@ pub unsafe fn paint(h: Handle) {
     } else {
         (x, y)
     };
-    let dc = CreateCompatibleDC(0);
-    if dc == 0 {
-        return;
-    }
-    let header = Dib {
-        size: 40,
-        width: w,
-        height: -height,
-        planes: 1,
-        depth: 32,
-        rest: [0; 6],
-    };
-    let mut bits = std::ptr::null_mut::<u32>();
-    let bmp = CreateDIBSection(dc, &header, 0, &mut bits, 0, 0);
-    if bmp == 0 {
-        DeleteDC(dc);
-        return;
-    }
-    let old = SelectObject(dc, bmp);
-    SelectObject(dc, GetStockObject(18));
-    SelectObject(dc, GetStockObject(8));
-    SetBkMode(dc, 1);
-    std::ptr::write_bytes(bits, 0, (w * height) as usize);
-    Paper { dc, dpi }.paint(
-        s,
-        std::slice::from_raw_parts_mut(bits, (w * height) as usize),
-    );
-    GdiFlush();
-    for c in std::slice::from_raw_parts_mut(bits, (w * height) as usize) {
-        if *c != 0 {
-            *c |= 0xff000000
+    PANEL_DIB.with(|cell| {
+        let mut dib = cell.borrow_mut();
+        if !dib.ensure(w, height) {
+            return;
         }
-    }
-    #[cfg(test)]
-    if let Ok(folder) = std::env::var("TAMAGACHI_PREVIEW") {
-        let name = if s.page == Page::Timer {
-            if s.clock.paused > 0 {
-                "paused"
-            } else if s.clock.active() {
-                "running"
-            } else {
-                "timer"
+        let total = (w * height) as usize;
+        std::ptr::write_bytes(dib.bits, 0, total);
+        Paper { dc: dib.dc, dpi }.paint(s, std::slice::from_raw_parts_mut(dib.bits, total));
+        GdiFlush();
+        for c in std::slice::from_raw_parts_mut(dib.bits, total) {
+            if *c != 0 {
+                *c |= 0xff000000;
             }
-        } else if s.page == Page::Alarm {
-            "alarm"
-        } else if matches!(s.page, Page::Ask(_)) {
-            "ask"
-        } else if s.detail.is_some() {
-            if s.profile.is_none() {
-                "confirm"
+        }
+        #[cfg(test)]
+        if let Ok(folder) = std::env::var("TAMAGACHI_PREVIEW") {
+            let name = if s.page == Page::Timer {
+                if s.clock.paused > 0 {
+                    "paused"
+                } else if s.clock.active() {
+                    "running"
+                } else {
+                    "timer"
+                }
+            } else if s.page == Page::Alarm {
+                "alarm"
+            } else if matches!(s.page, Page::Ask(_)) {
+                "ask"
+            } else if s.detail.is_some() {
+                if s.profile.is_none() {
+                    "confirm"
+                } else {
+                    "traits"
+                }
+            } else if s.profile.is_none() {
+                "starter"
+            } else if s.game.is_some() {
+                "fetch"
+            } else if s.picker {
+                "pets"
             } else {
-                "traits"
-            }
-        } else if s.profile.is_none() {
-            "starter"
-        } else if s.game.is_some() {
-            "fetch"
-        } else if s.picker {
-            "pets"
-        } else {
-            "care"
-        };
-        let bytes = std::slice::from_raw_parts(bits.cast::<u8>(), (w * height * 4) as usize);
-        std::fs::write(format!("{folder}/{name}-{w}x{height}.raw"), bytes).unwrap();
-    }
-    UpdateLayeredWindow(
-        s.panel,
-        0,
-        &Point { x, y },
-        &Point { x: w, y: height },
-        dc,
-        &Point::default(),
-        0,
-        &[0, 0, 255, 1],
-        2,
-    );
-    SelectObject(dc, old);
-    DeleteObject(bmp);
-    DeleteDC(dc);
+                "care"
+            };
+            let bytes =
+                std::slice::from_raw_parts(dib.bits.cast::<u8>(), (w * height * 4) as usize);
+            std::fs::write(format!("{folder}/{name}-{w}x{height}.raw"), bytes).unwrap();
+        }
+        UpdateLayeredWindow(
+            s.panel,
+            0,
+            &Point { x, y },
+            &Point { x: w, y: height },
+            dib.dc,
+            &Point::default(),
+            0,
+            &[0, 0, 255, 1],
+            2,
+        );
+    });
 }
 pub unsafe extern "system" fn proc(h: Handle, msg: u32, wp: usize, lp: isize) -> isize {
     match msg {

@@ -12,30 +12,11 @@ type Handler =
 extern "system" {
     fn LoadLibraryExW(name: *const u16, file: isize, flags: u32) -> isize;
     fn GetProcAddress(lib: isize, name: *const c_char) -> *const c_void;
-    fn FreeLibrary(lib: isize) -> i32;
-}
-struct Sqlite(isize);
-impl Drop for Sqlite {
-    fn drop(&mut self) {
-        unsafe {
-            FreeLibrary(self.0);
-        }
-    }
 }
 type Open = unsafe extern "C" fn(*const u16, *mut Db) -> i32;
 type Close = unsafe extern "C" fn(Db) -> i32;
 type Exec =
     unsafe extern "C" fn(Db, *const c_char, Option<Handler>, *mut c_void, *mut *mut c_char) -> i32;
-impl Sqlite {
-    fn symbol(&self, name: &CStr) -> Result<*const c_void, ()> {
-        let p = unsafe { GetProcAddress(self.0, name.as_ptr()) };
-        if p.is_null() {
-            Err(())
-        } else {
-            Ok(p)
-        }
-    }
-}
 unsafe extern "C" fn read<const N: usize>(
     ctx: *mut c_void,
     n: i32,
@@ -83,6 +64,7 @@ pub fn path() -> Option<std::path::PathBuf> {
     Some(dir.join("care.sqlite3"))
 }
 const SCHEMA:&str="CREATE TABLE IF NOT EXISTS care(id INTEGER PRIMARY KEY,food INTEGER,mood INTEGER,energy INTEGER,bond INTEGER,health INTEGER,updated INTEGER);
+CREATE TABLE IF NOT EXISTS desktop_friends(slot INTEGER PRIMARY KEY,x INTEGER,y INTEGER);
 CREATE TABLE IF NOT EXISTS meadow_size(id INTEGER PRIMARY KEY,width INTEGER,height INTEGER,dpi INTEGER);
 CREATE TABLE IF NOT EXISTS meadow(id INTEGER PRIMARY KEY,visible INTEGER,x INTEGER,y INTEGER);
 CREATE TABLE IF NOT EXISTS focus_duration(id INTEGER PRIMARY KEY,seconds INTEGER);
@@ -165,50 +147,184 @@ pub fn store(path: &Path, p: Profile, c: Care) -> Result<(), ()> {
     COMMIT;",c.full,c.mood,c.energy,c.bond,c.health,c.at);
     run::<1>(path, &stmt).map(|_| ())
 }
+struct SqliteApi {
+    open: Open,
+    close: Close,
+    exec: Exec,
+}
+unsafe impl Send for SqliteApi {}
+unsafe impl Sync for SqliteApi {}
+
+fn sqlite_api() -> Result<&'static SqliteApi, ()> {
+    static API: std::sync::OnceLock<Option<SqliteApi>> = std::sync::OnceLock::new();
+    API.get_or_init(|| unsafe {
+        let name: Vec<u16> = "winsqlite3.dll\0".encode_utf16().collect();
+        let lib = LoadLibraryExW(name.as_ptr(), 0, 0x800);
+        if lib == 0 {
+            return None;
+        }
+        let sym = |s: &CStr| {
+            let p = GetProcAddress(lib, s.as_ptr());
+            if p.is_null() {
+                None
+            } else {
+                Some(p)
+            }
+        };
+        let open: Open = std::mem::transmute(sym(c"sqlite3_open16")?);
+        let close: Close = std::mem::transmute(sym(c"sqlite3_close")?);
+        let exec: Exec = std::mem::transmute(sym(c"sqlite3_exec")?);
+        Some(SqliteApi { open, close, exec })
+    })
+    .as_ref()
+    .ok_or(())
+}
+
+static INIT_PATHS: std::sync::OnceLock<std::sync::Mutex<Vec<std::path::PathBuf>>> =
+    std::sync::OnceLock::new();
+
+fn is_initialized(path: &Path) -> bool {
+    let lock = INIT_PATHS.get_or_init(|| std::sync::Mutex::new(Vec::new()));
+    lock.lock()
+        .map(|v| v.iter().any(|p| p == path))
+        .unwrap_or(false)
+}
+
+fn mark_initialized(path: &Path) {
+    let lock = INIT_PATHS.get_or_init(|| std::sync::Mutex::new(Vec::new()));
+    if let Ok(mut v) = lock.lock() {
+        if !v.iter().any(|p| p == path) {
+            v.push(path.to_path_buf());
+        }
+    }
+}
+
+#[cfg(not(test))]
+struct PooledDb {
+    path: std::path::PathBuf,
+    db: Db,
+}
+#[cfg(not(test))]
+unsafe impl Send for PooledDb {}
+
+#[cfg(not(test))]
+static POOLED: std::sync::Mutex<Option<PooledDb>> = std::sync::Mutex::new(None);
+
 pub(crate) fn run<const N: usize>(path: &Path, query: &str) -> Result<Option<[u64; N]>, ()> {
-    let sql = CString::new(format!("{SCHEMA}{query}")).map_err(|_| ())?;
+    let api = sqlite_api()?;
+    let need_schema = !is_initialized(path);
+
+    #[cfg(not(test))]
+    {
+        if let Ok(mut guard) = POOLED.lock() {
+            let reuse = guard.as_ref().is_some_and(|p| p.path == path);
+            if !reuse {
+                if let Some(old) = guard.take() {
+                    unsafe {
+                        (api.close)(old.db);
+                    }
+                }
+                use std::os::windows::ffi::OsStrExt;
+                let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+                let mut db = null_mut();
+                if unsafe { (api.open)(name.as_ptr(), &mut db) } != 0 {
+                    if !db.is_null() {
+                        unsafe {
+                            (api.close)(db);
+                        }
+                    }
+                    return Err(());
+                }
+                let schema_c = CString::new(SCHEMA).map_err(|_| ())?;
+                let st = unsafe { (api.exec)(db, schema_c.as_ptr(), None, null_mut(), null_mut()) };
+                if st != 0 {
+                    unsafe {
+                        (api.close)(db);
+                    }
+                    return Err(());
+                }
+                mark_initialized(path);
+                *guard = Some(PooledDb {
+                    path: path.to_path_buf(),
+                    db,
+                });
+            }
+            if let Some(pooled) = guard.as_ref() {
+                let sql = CString::new(query).map_err(|_| ())?;
+                let mut result = None::<[u64; N]>;
+                let status = unsafe {
+                    (api.exec)(
+                        pooled.db,
+                        sql.as_ptr(),
+                        Some(read::<N>),
+                        (&mut result as *mut Option<[u64; N]>).cast(),
+                        null_mut(),
+                    )
+                };
+                return if status == 0 { Ok(result) } else { Err(()) };
+            }
+        }
+    }
+
     use std::os::windows::ffi::OsStrExt;
     let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-    let library = unsafe {
-        LoadLibraryExW(
-            "winsqlite3.dll\0"
-                .encode_utf16()
-                .collect::<Vec<_>>()
-                .as_ptr(),
-            0,
-            0x800,
-        )
-    };
-    if library == 0 {
-        return Err(());
-    }
-    let lib = Sqlite(library);
-    let open: Open = unsafe { std::mem::transmute(lib.symbol(c"sqlite3_open16")?) };
-    let close: Close = unsafe { std::mem::transmute(lib.symbol(c"sqlite3_close")?) };
-    let exec: Exec = unsafe { std::mem::transmute(lib.symbol(c"sqlite3_exec")?) };
     let mut db = null_mut();
-    if unsafe { open(name.as_ptr(), &mut db) } != 0 {
+    if unsafe { (api.open)(name.as_ptr(), &mut db) } != 0 {
         if !db.is_null() {
             unsafe {
-                close(db);
+                (api.close)(db);
             }
         }
         return Err(());
     }
     let mut result = None::<[u64; N]>;
-    let status = unsafe {
-        exec(
-            db,
-            sql.as_ptr(),
-            Some(read::<N>),
-            (&mut result as *mut Option<[u64; N]>).cast(),
-            null_mut(),
-        )
+    let mut status = if need_schema {
+        let sql = CString::new(format!("{SCHEMA}{query}")).map_err(|_| {
+            unsafe { (api.close)(db) };
+        })?;
+        unsafe {
+            (api.exec)(
+                db,
+                sql.as_ptr(),
+                Some(read::<N>),
+                (&mut result as *mut Option<[u64; N]>).cast(),
+                null_mut(),
+            )
+        }
+    } else {
+        let sql = CString::new(query).map_err(|_| {
+            unsafe { (api.close)(db) };
+        })?;
+        unsafe {
+            (api.exec)(
+                db,
+                sql.as_ptr(),
+                Some(read::<N>),
+                (&mut result as *mut Option<[u64; N]>).cast(),
+                null_mut(),
+            )
+        }
     };
+    if status != 0 && !need_schema {
+        // File may have been recreated without schema; retry once with SCHEMA.
+        result = None;
+        if let Ok(sql) = CString::new(format!("{SCHEMA}{query}")) {
+            status = unsafe {
+                (api.exec)(
+                    db,
+                    sql.as_ptr(),
+                    Some(read::<N>),
+                    (&mut result as *mut Option<[u64; N]>).cast(),
+                    null_mut(),
+                )
+            };
+        }
+    }
     unsafe {
-        close(db);
+        (api.close)(db);
     }
     if status == 0 {
+        mark_initialized(path);
         Ok(result)
     } else {
         Err(())

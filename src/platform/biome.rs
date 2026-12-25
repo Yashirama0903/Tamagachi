@@ -79,13 +79,23 @@ fn saved_size(dpi: u32) -> (i32, i32) {
 }
 
 #[derive(Clone, Copy, Default)]
+struct Pull {
+    kind: Species,
+    start: Point,
+    ghost: Handle,
+    moved: bool,
+}
+#[derive(Clone, Copy, Default)]
 struct Widget {
+    pull: Option<Pull>,
     h: Handle,
     frame: u32,
     bounds: Option<Rect>,
     drag: Option<Drag>,
     hits: meadow::Hits,
     revision: u64,
+    timer_ms: u32,
+    last_time_key: u32,
 }
 thread_local! {static VIEW:Cell<Widget>=Cell::new(Widget::default());}
 fn get() -> Widget {
@@ -161,10 +171,14 @@ unsafe fn update(h: Handle, r: Rect) {
 unsafe fn paint(h: Handle) {
     if let (Some(p), Some(r)) = (state().profile, bounds()) {
         let t = progress::local_time();
+        let key = ((t[1] as u32) << 8) | (t[4] as u32);
         let art_h = (r.bottom - r.top - scale(FOOT, GetDpiForWindow(h))).max(1);
         let mut scene = meadow::landscape_fit(t[1], t[4], get().frame, r.right - r.left, art_h);
         scene.fit_residents(p, get().frame, r.right - r.left, art_h);
-        change(|s| s.hits = scene.hits);
+        change(|s| {
+            s.hits = scene.hits;
+            s.last_time_key = key;
+        });
         panel::landscape(h, r, &scene, p);
     }
 }
@@ -184,7 +198,7 @@ unsafe fn settle() {
         layer(s.owner);
     }
 }
-unsafe fn switch(k: Species) {
+pub(super) unsafe fn switch(k: Species) {
     let s = state();
     if s.page == Page::Alarm || s.modal || s.profile.is_none_or(|p| !p.allowed(k)) {
         return;
@@ -196,7 +210,9 @@ unsafe fn switch(k: Species) {
     }
     choose(s.owner, k);
     settle();
-    paint(get().h);
+    if get().h != 0 {
+        paint(get().h);
+    }
 }
 unsafe fn press(h: Handle, p: Point) {
     let Some(r) = bounds() else {
@@ -223,11 +239,55 @@ unsafe fn press(h: Handle, p: Point) {
         if get().hits[k as usize]
             .is_some_and(|a| x >= a.left && x < a.right && y >= a.top && y < a.bottom)
         {
-            switch(k);
+            if state().modal || state().page == Page::Alarm {
+                return;
+            }
+            let start = Point {
+                x: r.left + p.x,
+                y: r.top + p.y,
+            };
+            change(|v| {
+                v.pull = Some(Pull {
+                    kind: k,
+                    start,
+                    ..Pull::default()
+                })
+            });
+            SetTimer(h, MOVE, 16, 0);
             return;
         }
     }
     begin(h, r, p, 0);
+}
+// Poll just during the gesture, as the widget is a non-activating window.
+unsafe fn pull_to(pt: Point) {
+    let Some(mut d) = get().pull else { return };
+    if !d.moved && route::distance(pt, d.start) >= scale(5, GetDpiForWindow(get().h)) as f64 {
+        d.moved = true;
+        d.ghost = friends::preview(d.kind, pt);
+        change(|s| s.pull = Some(d));
+    }
+    if d.ghost != 0 {
+        friends::follow(d.ghost, pt)
+    }
+}
+unsafe fn end_pull(pt: Option<Point>) {
+    if let Some(p) = pt {
+        pull_to(p)
+    }
+    let Some(d) = get().pull else { return };
+    KillTimer(get().h, MOVE);
+    change(|v| v.pull = None);
+    if d.ghost != 0 {
+        DestroyWindow(d.ghost);
+    }
+    if let Some(p) = pt {
+        if !d.moved {
+            switch(d.kind)
+        } else if !friends::inside(p) {
+            friends::pull(d.kind, p)
+        }
+    }
 }
 unsafe fn begin(h: Handle, r: Rect, p: Point, edges: u8) {
     let anchor = Point {
@@ -289,6 +349,16 @@ unsafe extern "system" fn proc(h: Handle, msg: u32, wp: usize, lp: isize) -> isi
                 y: (lp >> 16) as i16 as i32,
             },
         ),
+        UP if get().pull.is_some() => end_pull(Some(cursor())),
+        0x1f | RIGHT_UP if get().pull.is_some() => end_pull(None),
+        WM_TIMER if wp == MOVE && get().pull.is_some() => {
+            let p = cursor();
+            if GetAsyncKeyState(if GetSystemMetrics(23) != 0 { 2 } else { 1 }) >= 0 {
+                end_pull(Some(p))
+            } else {
+                pull_to(p)
+            }
+        }
         UP if get().drag.is_some() => {
             drag(h, cursor());
             finish(h);
@@ -304,12 +374,28 @@ unsafe extern "system" fn proc(h: Handle, msg: u32, wp: usize, lp: isize) -> isi
             }
         }
         WM_TIMER if wp == TIMER => {
-            let slow = fullscreen(h) || state().paused;
-            SetTimer(h, TIMER, if slow { 2000 } else { 140 }, 0);
-            if !state().paused {
-                change(|s| s.frame = s.frame.wrapping_add(1));
+            let s = state();
+            let full = fullscreen(h);
+            let slow = full || s.paused;
+            let want_ms = if slow { 2000 } else { 140 };
+            if get().timer_ms != want_ms {
+                change(|v| v.timer_ms = want_ms);
+                SetTimer(h, TIMER, want_ms, 0);
             }
-            paint(h);
+            if full {
+                return 0;
+            }
+            if !s.paused {
+                change(|v| v.frame = v.frame.wrapping_add(1));
+                paint(h);
+            } else {
+                let t = progress::local_time();
+                let key = ((t[1] as u32) << 8) | (t[4] as u32);
+                if get().last_time_key != key {
+                    change(|v| v.last_time_key = key);
+                    paint(h);
+                }
+            }
         }
         RIGHT_UP => command(state().owner, 25),
         0x10 => toggle(),
@@ -330,6 +416,7 @@ pub unsafe fn restore() {
     }
 }
 pub unsafe fn close() {
+    end_pull(None);
     let old = get();
     if old.h != 0 {
         change(|s| {
@@ -393,6 +480,7 @@ pub unsafe fn toggle() {
     place(h, at);
     ShowWindow(h, SW_SHOWNOACTIVATE);
     bottom(h);
+    change(|s| s.timer_ms = 140);
     SetTimer(h, TIMER, 140, 0);
     persist(true);
     settle();
@@ -413,6 +501,7 @@ pub(super) unsafe fn exercise() {
                 / 328,
         },
     );
+    end_pull(Some(get().pull.unwrap().start));
     assert_eq!(state().kind, Species::Dragon);
     switch(Species::Panda);
     assert_eq!(state().kind, Species::Dragon);
@@ -464,8 +553,15 @@ pub(super) unsafe fn exercise() {
                 / 328,
         },
     );
-    assert_eq!(state().kind, Species::Dragon);
-    switch(Species::RedPanda);
+    let drop_at = Point {
+        x: big.left - 90,
+        y: big.top + 100,
+    };
+    pull_to(drop_at);
+    assert_ne!(get().pull.unwrap().ghost, 0);
+    end_pull(Some(drop_at));
+    assert_eq!(state().kind, Species::RedPanda);
+    friends::exercise(drop_at);
     let moved = bounds();
     assert_ne!(moved, Some(r));
     close();
