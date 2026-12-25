@@ -29,6 +29,7 @@ extern "system" {
         family: u32,
         face: *const u16,
     ) -> Handle;
+    fn GetTextExtentPoint32W(dc: Handle, text: *const u16, count: i32, size: *mut Point) -> i32;
     fn GdiFlush() -> i32;
 }
 #[link(name = "user32")]
@@ -86,6 +87,22 @@ impl Paper {
             wide("Segoe UI").as_ptr(),
         );
         let old = SelectObject(self.dc, font);
+        let chars = wide(msg);
+        let mut size_px = Point::default();
+        if size > 11
+            && GetTextExtentPoint32W(
+                self.dc,
+                chars.as_ptr(),
+                (chars.len() - 1) as i32,
+                &mut size_px,
+            ) != 0
+            && size_px.x > self.px(w)
+        {
+            SelectObject(self.dc, old);
+            DeleteObject(font);
+            self.text(x, y + 1, w, size - 2, color, bold, center, msg);
+            return;
+        }
         SetTextColor(self.dc, rgb(color));
         let mut rect = Rect {
             left: self.px(x),
@@ -98,7 +115,7 @@ impl Paper {
             wide(msg).as_ptr(),
             -1,
             &mut rect,
-            0x20 | 4 | 0x800 | center as u32,
+            0x20 | 4 | 0x800 | 0x8000 | center as u32,
         );
         SelectObject(self.dc, old);
         DeleteObject(font);
@@ -148,7 +165,7 @@ impl Paper {
         let nature = progress::nature(k);
         self.rect(16, 53, 304, 101, 15, 0xffeed0);
         self.portrait(k, 21, 54, 2);
-        self.text(127, 63, 182, 19, INK, true, false, k.name());
+        self.text(127, 63, 182, 19, INK, true, false, &names::label(k));
         self.text(
             127,
             93,
@@ -159,24 +176,25 @@ impl Paper {
             false,
             &format!("{}  ·  {}", k.label(), nature.name),
         );
-        self.text(
-            127,
-            119,
-            180,
-            13,
-            0x755538,
-            false,
-            false,
-            if s.profile.is_none() {
-                "Starter preview"
-            } else if s.profile.is_some_and(|p| p.main == k) {
-                "Main pet"
-            } else if s.profile.is_some_and(|p| p.allowed(k)) {
-                "Unlocked"
-            } else {
-                "Locked"
-            },
-        );
+        if s.profile.is_none_or(|p| p.allowed(k)) {
+            self.rect(126, 120, 145, 26, 12, 0xfffaf0);
+            self.text(
+                126,
+                121,
+                145,
+                13,
+                GREEN,
+                true,
+                true,
+                if s.profile.is_none() {
+                    "Name pet (optional)"
+                } else {
+                    "Edit name"
+                },
+            );
+        } else {
+            self.text(127, 119, 180, 13, 0x755538, false, false, "Locked");
+        }
         self.text(12, 155, 312, 13, INK, false, true, nature.description);
         let mut button = String::new();
         if s.save_error {
@@ -208,7 +226,7 @@ impl Paper {
                     true,
                     &format!(
                         "{}  ·  {} / {} {}",
-                        p.main.name(),
+                        names::label(p.main),
                         q.count,
                         q.goal,
                         q.name.to_lowercase()
@@ -238,7 +256,7 @@ impl Paper {
                 button = if k == s.kind {
                     "Back to care".into()
                 } else {
-                    format!("Switch to {}", k.name())
+                    format!("Switch to {}", names::label(k))
                 };
             }
         } else {
@@ -262,7 +280,7 @@ impl Paper {
                 true,
                 "Earn the other five by completing quests.",
             );
-            button = format!("Choose {} as my main pet", k.name());
+            button = format!("Choose {} as my main pet", names::label(k));
         }
         if !button.is_empty() {
             self.rect(18, 227, 300, 38, 13, GREEN);
@@ -282,14 +300,15 @@ impl Paper {
                 INK,
                 false,
                 false,
-                "Swing your mouse and release to throw.",
+                "Drag to place it or flick to throw farther.",
             );
             self.rect(288, 12, 34, 34, 17, 0xeee7dc);
             self.text(288, 12, 34, 22, INK, false, true, "×");
             return;
         }
-        self.rect(0, 0, WIDTH, HEIGHT, 21, INK);
-        self.rect(2, 2, WIDTH - 4, HEIGHT - 6, 19, PAPER);
+        let height = if s.picker { HEIGHT } else { HEIGHT + 45 };
+        self.rect(0, 0, WIDTH, height, 21, INK);
+        self.rect(2, 2, WIDTH - 4, height - 6, 19, PAPER);
         let first = s.profile.is_none();
         if s.picker {
             let title = if s.detail.is_some() {
@@ -314,7 +333,11 @@ impl Paper {
                 self.text(198, 16, 76, 14, GREEN, true, true, "Back");
             }
         } else {
-            self.text(18, 9, 104, 21, INK, true, false, s.kind.name());
+            self.text(16, 9, 90, 21, INK, true, false, &names::label(s.kind));
+            self.rect(16, 274, 188, 36, 14, GREEN);
+            self.text(16, 279, 188, 15, 0xffffff, true, true, "Roam now");
+            self.rect(213, 274, 107, 36, 14, 0xeee7dc);
+            self.text(213, 279, 107, 15, INK, true, true, "Rename");
             self.rect(111, 13, 72, 31, 15, 0xeee6ff);
             self.text(111, 16, 72, 14, 0x674aa3, true, true, "Traits");
             self.rect(190, 13, 86, 31, 15, 0xd4f1e2);
@@ -328,7 +351,7 @@ impl Paper {
                 return;
             }
             let caption = if let Some(p) = s.profile {
-                format!("Complete quests with {} to earn pets.", p.main.name())
+                format!("Earn pets with {} · Main pet", names::label(p.main))
             } else {
                 "Preview a pet before you choose.".into()
             };
@@ -450,6 +473,12 @@ pub fn hit(x: i32, y: i32) -> u32 {
         }
     }
     if let Some(k) = s.detail {
+        if (123..276).contains(&x)
+            && (117..150).contains(&y)
+            && s.profile.is_none_or(|p| p.allowed(k))
+        {
+            return 28;
+        }
         if (18..318).contains(&x)
             && (227..266).contains(&y)
             && s.profile.is_none_or(|p| p.allowed(k))
@@ -468,6 +497,13 @@ pub fn hit(x: i32, y: i32) -> u32 {
         }
         return 0;
     }
+    if (274..311).contains(&y) {
+        return match x {
+            16..=204 => 18,
+            213..=320 => 28,
+            _ => 0,
+        };
+    }
     if (197..265).contains(&y) && (16..320).contains(&x) && (x - 16) % 78 < 70 {
         return 10 + ((x - 16) / 78) as u32;
     }
@@ -480,7 +516,16 @@ pub unsafe fn paint(h: Handle) {
     }
     let dpi = GetDpiForWindow(h);
     let w = scale(WIDTH, dpi);
-    let height = scale(if s.game.is_some() { 62 } else { HEIGHT }, dpi);
+    let height = scale(
+        if s.game.is_some() {
+            62
+        } else if s.picker {
+            HEIGHT
+        } else {
+            HEIGHT + 45
+        },
+        dpi,
+    );
     let p = pos(h);
     let r = monitor(center(p, s.side)).work;
     let x = (p.x + s.side / 2 - w / 2).clamp(r.left, (r.right - w).max(r.left));
@@ -626,6 +671,9 @@ pub unsafe fn open(h: Handle) {
     layer(h);
     paint(h);
     ShowWindow(state().panel, SW_SHOWNOACTIVATE);
+    if !state().picker && state().game.is_none() {
+        SetTimer(h, DISMISS, 12000, 0);
+    }
     SetTimer(h, REFRESH, 30000, 0);
 }
 pub unsafe fn close() {
@@ -646,6 +694,8 @@ pub unsafe fn close() {
 }
 #[test]
 fn controls() {
+    assert_eq!(hit(50, 290), 18);
+    assert_eq!(hit(265, 295), 28);
     assert_eq!(hit(50, 214), 10);
     assert_eq!(hit(132, 224), 11);
     assert_eq!(hit(209, 220), 12);

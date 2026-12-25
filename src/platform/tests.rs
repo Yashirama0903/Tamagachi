@@ -39,6 +39,12 @@ fn live_overlay() {
         assert!(!database.exists());
         let before = GetForegroundWindow();
         let h = open().unwrap();
+        assert_ne!(GetForegroundWindow(), h);
+        assert_ne!(GetForegroundWindow(), state().panel);
+        println!(
+            "Focus unchanged at startup: {}",
+            before == GetForegroundWindow()
+        );
         assert!(state().profile.is_none() && state().picker);
         assert_ne!(IsWindowVisible(state().panel), 0);
         assert_eq!(IsWindowVisible(h), 0);
@@ -58,6 +64,8 @@ fn live_overlay() {
         click(224, 30);
         assert!(state().profile.is_none());
         click(51, 103);
+        click(175, 130);
+        assert_eq!(names::label(Species::RedPanda), "Scout");
         click(180, 246);
         assert_eq!(state().profile.unwrap().main, Species::RedPanda);
         click(304, 23);
@@ -101,11 +109,9 @@ fn live_overlay() {
         assert_eq!(SIZES, [64, 96, 144]);
         command(h, 15);
         assert_ne!(GetWindowLongW(h, -20) & 8, 0);
-        assert_ne!(GetForegroundWindow(), h);
-        println!(
-            "Focus unchanged at startup: {}",
-            before == GetForegroundWindow()
-        );
+        if before != 0 {
+            assert_ne!(GetForegroundWindow(), h, "pet did not retain dialog focus");
+        }
         let shell = GetShellWindow() != 0;
         println!(
             "Desktop shell present: {shell}, tray registered: {}",
@@ -251,7 +257,8 @@ fn live_overlay() {
             command(h, 2);
         }
         let start = pos(h);
-        command(h, 18);
+        command(h, 24);
+        click(118, 293);
         assert!(matches!(state().pose, Pose::Trot(..)));
         animate(h);
         if (cursor().x - center(start, state().side).x).abs() > state().side {
@@ -268,6 +275,11 @@ fn live_overlay() {
         );
         edit(|s| *s = State::default());
         let again = open().unwrap();
+        assert_eq!(names::label(Species::RedPanda), "Scout");
+        command(again, 24);
+        command(again, 28);
+        assert_eq!(names::label(state().kind), "Scout");
+        panel::close();
         assert_eq!(state().profile, last.profile);
         assert_eq!(state().care, last.care);
         assert!(!state().picker && !state().panel_open);

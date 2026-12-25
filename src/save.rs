@@ -83,9 +83,44 @@ pub fn path() -> Option<std::path::PathBuf> {
     Some(dir.join("care.sqlite3"))
 }
 const SCHEMA:&str="CREATE TABLE IF NOT EXISTS care(id INTEGER PRIMARY KEY,food INTEGER,mood INTEGER,energy INTEGER,bond INTEGER,health INTEGER,updated INTEGER);
+CREATE TABLE IF NOT EXISTS nicknames(slot INTEGER PRIMARY KEY, name TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS home_v1(id INTEGER PRIMARY KEY, starter INTEGER, active INTEGER, seed INTEGER, last_day INTEGER, streak INTEGER, best INTEGER, catches INTEGER, strokes INTEGER, meals INTEGER, bond INTEGER, size INTEGER, above INTEGER, stay INTEGER);
 CREATE TRIGGER IF NOT EXISTS keep_starter BEFORE UPDATE ON home_v1 WHEN NEW.starter != OLD.starter OR NEW.seed != OLD.seed BEGIN SELECT RAISE(ABORT,'Starter already chosen'); END;";
 
+// User text is never concatenated into SQL. Encode as bounded Unicode scalar
+// values so apostrophes, accented names and emoji round-trip on either encoding.
+pub fn rename(path: &Path, slot: u8, value: &str) -> Result<(), ()> {
+    if value.encode_utf16().count() > 12 || value.chars().any(char::is_control) {
+        return Err(());
+    }
+    let cmd = if value.is_empty() {
+        format!("DELETE FROM nicknames WHERE slot={slot};")
+    } else {
+        let codes = value
+            .chars()
+            .map(|c| (c as u32).to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        format!("INSERT OR REPLACE INTO nicknames VALUES({slot},char({codes}));")
+    };
+    run::<1>(path, &cmd).map(|_| ())
+}
+pub fn nickname(path: &Path, slot: u8) -> Result<String, ()> {
+    let fields = (1..=12)
+        .map(|n| format!("coalesce(unicode(substr(name,{n},1)),0)"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let chars = run::<12>(
+        path,
+        &format!("SELECT {fields} FROM nicknames WHERE slot={slot}"),
+    )?
+    .unwrap_or_default();
+    chars
+        .into_iter()
+        .take_while(|n| *n != 0)
+        .map(|n| char::from_u32(n as u32).ok_or(()))
+        .collect()
+}
 pub fn access(path: &Path, slot: u8) -> Result<Option<Care>, ()> {
     let Some([a, b, c, d, e, t]) = run::<6>(
         path,
@@ -196,5 +231,14 @@ fn roundtrip() {
     store(&p, next, c).unwrap();
     assert_eq!(profile(&p), Ok(Some(next)));
     assert_eq!(access(&p, 1), Ok(Some(c)));
+    assert_eq!(nickname(&p, 0).unwrap(), "");
+    rename(&p, 0, "O'Malley").unwrap();
+    rename(&p, 1, "Pépé 🐾").unwrap();
+    assert_eq!(nickname(&p, 0).unwrap(), "O'Malley");
+    assert_eq!(nickname(&p, 1).unwrap(), "Pépé 🐾");
+    assert!(rename(&p, 1, "1234567890123").is_err());
+    rename(&p, 0, "").unwrap();
+    assert_eq!(nickname(&p, 0).unwrap(), "");
+    assert_eq!(profile(&p).unwrap(), Some(next));
     std::fs::remove_file(p).unwrap();
 }

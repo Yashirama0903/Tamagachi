@@ -3,6 +3,7 @@
 mod desktop;
 mod drawing;
 mod fetch;
+mod names;
 mod panel;
 mod route;
 use crate::care::{now, Action, Care};
@@ -20,7 +21,7 @@ use std::{
     ptr::null,
 };
 
-const CLASS: &str = "Tamagachi.Pip.Overlay.v3";
+const CLASS: &str = "Tamagachi.Pip.Overlay.v4";
 const NAME: &str = "Tamagachi";
 const TRAY: u32 = 0x8001;
 const REVEAL: u32 = 0x8002;
@@ -589,7 +590,7 @@ unsafe fn notify(h: Handle, action: u32) -> bool {
     n.callback = TRAY;
     let tip = wide(&format!(
         "Tamagachi | {} the {} | Click for food and fetch",
-        state().kind.name(),
+        names::label(state().kind),
         state().kind.label()
     ));
     n.tip[..tip.len()].copy_from_slice(&tip);
@@ -634,7 +635,7 @@ unsafe fn show(h: Handle, visible: bool) {
     pose(h, Pose::Idle)
 }
 unsafe fn command(h: Handle, id: u32) {
-    if state().profile.is_none() && !matches!(id, 0 | 7 | 20 | 25 | 26 | 30..=35) {
+    if state().profile.is_none() && !matches!(id, 0 | 7 | 20 | 25 | 26 | 28 | 30..=35) {
         edit(|s| s.picker = true);
         panel::open(h);
         return;
@@ -672,6 +673,13 @@ unsafe fn command(h: Handle, id: u32) {
                 s.detail = Some(s.kind)
             });
             panel::open(h);
+        }
+        28 => {
+            if !state().panel_open {
+                command(h, 24);
+            }
+            KillTimer(h, DISMISS);
+            names::prompt(h);
         }
         30..=35 => {
             edit(|s| s.detail = Some(Species::ALL[(id - 30) as usize]));
@@ -795,7 +803,7 @@ unsafe fn command(h: Handle, id: u32) {
         && s.profile.is_some()
         && !s.picker
         && s.game.is_none()
-        && !matches!(id, 10 | 11 | 13 | 26)
+        && !matches!(id, 10 | 11 | 13)
     {
         SetTimer(h, DISMISS, 12000, 0);
     }
@@ -824,6 +832,7 @@ unsafe fn build_menu(s: State) -> Handle {
         item(0, 0x800, "");
         item(24, 0, "&Care and stats");
         item(25, 0, "&Pets and quests");
+        item(28, 0, "Rename pet…");
         item(0, 0x800, "");
         item(18, 0, "&Roam now");
         item(16, 0, "Move pet here");
@@ -989,6 +998,7 @@ unsafe fn open() -> Result<Handle, &'static str> {
     let name = wide(CLASS);
     let profile = {
         let path = crate::save::path().ok_or("Cannot open the local pet folder.")?;
+        names::load(&path);
         crate::save::profile(&path)
             .map_err(|_| "Your pet save could not be read. It has been left in place.")?
     };
@@ -1096,7 +1106,7 @@ pub fn run() {
     unsafe {
         SetProcessDpiAwarenessContext(-4);
         desktop::start();
-        let lock = CreateMutexW(null(), 0, wide(r"Local\Tamagachi.Pip.v3").as_ptr());
+        let lock = CreateMutexW(null(), 0, wide(r"Local\Tamagachi.Pip.v4").as_ptr());
         if lock != 0 && GetLastError() == 183 {
             let existing = FindWindowW(wide(CLASS).as_ptr(), null());
             if existing != 0 {

@@ -61,18 +61,30 @@ impl Game {
     }
     fn park(&mut self) {
         self.stage = Stage::Ready;
-        let margin = self.diameter / 2 + 8;
-        self.x = if self.origin.x - self.court.left > self.court.right - self.origin.x - self.side {
-            self.origin.x - margin
-        } else {
-            self.origin.x + self.side + margin
-        } as f64;
-        self.y = (self.origin.y + self.side * 2 / 3) as f64;
-        self.bound();
-        let ball = route::safe(self.at(), self.court, self.diameter);
-        let point = center(ball, self.diameter);
-        self.x = point.x as f64;
-        self.y = point.y as f64;
+        // Leave a gap for grabbing the ball even beside a column of icons.
+        let d = self.diameter;
+        let side = self.side;
+        let Point { x, y } = self.origin;
+        let mut edges = [x - d - 8, x + side + 8];
+        if x - self.court.left < self.court.right - x - side {
+            edges.reverse();
+        }
+        let mid = x + (side - d) / 2;
+        let row = y + side * 2 / 3 - d / 2;
+        for (px, py) in [
+            (edges[0], row),
+            (edges[1], row),
+            (mid, y - d - 8),
+            (mid, y + side + 8),
+        ] {
+            let ball = route::safe(Point { x: px, y: py }, self.court, d);
+            let point = center(ball, d);
+            self.x = point.x as f64;
+            self.y = point.y as f64;
+            if ball.x + d <= x || ball.x >= x + side || ball.y + d <= y || ball.y >= y + side {
+                break;
+            }
+        }
     }
     fn at(self) -> Point {
         Point {

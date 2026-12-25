@@ -270,4 +270,36 @@ mod tests {
         let (_, path) = map.path(Point { x: -1300, y: 190 }, Point { x: -450, y: 190 });
         assert!(path.first().unwrap().x + 120 < -900);
     }
+    #[test]
+    fn four_icon_columns_allow_a_walk_into_the_open_lower_gap() {
+        let area = Rect {
+            left: 11,
+            top: 11,
+            right: 1909,
+            bottom: 1004,
+        };
+        let mut icons = vec![];
+        for x in 0..4 {
+            for y in 0..if x == 3 { 5 } else { 9 } {
+                icons.push(Rect {
+                    left: x * 95 + 1,
+                    top: y * 117 + 4,
+                    right: x * 95 + 93,
+                    bottom: y * 117 + 109,
+                });
+            }
+        }
+        for side in [80, 120, 180] {
+            let map = Map::new(area, side, &icons);
+            let from = Point { x: 123, y: 210 };
+            let to = Point { x: 300, y: 740 };
+            let (mut p, mut path) = map.path(from, to);
+            assert!(p.x > 380);
+            while let Some(q) = path.pop() {
+                assert!(map.visible(p, q));
+                p = q;
+            }
+            assert_eq!(p, to);
+        }
+    }
 }
