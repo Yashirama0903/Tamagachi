@@ -731,7 +731,7 @@ pub fn hit(x: i32, y: i32) -> u32 {
     0
 }
 pub(super) unsafe fn landscape(h: Handle, r: Rect, scene: &meadow::Scene, profile: Profile) {
-    use meadow::{H, W};
+    use meadow::W;
     let w = r.right - r.left;
     let height = r.bottom - r.top;
     let dpi = GetDpiForWindow(h).max(96);
@@ -759,7 +759,7 @@ pub(super) unsafe fn landscape(h: Handle, r: Rect, scene: &meadow::Scene, profil
     SetBkMode(dc, 1);
     let radius = scale(17, dpi);
     for y in 0..height {
-        let sy = y * H / height;
+        let sy = y * 164 / (height - scale(biome::FOOT, dpi)).max(1);
         let dy = (radius - y.min(height - y - 1)).max(0);
         let margin = radius - ((radius * radius - dy * dy) as f64).sqrt() as i32;
         let row = std::slice::from_raw_parts_mut(bits.add((y * w) as usize), w as usize);
@@ -794,33 +794,50 @@ pub(super) unsafe fn landscape(h: Handle, r: Rect, scene: &meadow::Scene, profil
         true,
         &format!("{}  ·  {}", scene.season, scene.light),
     );
-    paper.rect(294, 11, 28, 28, 14, 0x242439);
-    paper.text(294, 11, 28, 18, 0xfff3d7, false, true, "×");
-    paper.rect(14, 260, 8, 8, 4, 0xffcf68);
+    let logical_w = (w * 96 + dpi as i32 / 2) / dpi as i32;
+    let footer = (height * 96 + dpi as i32 / 2) / dpi as i32 - biome::FOOT;
+    paper.rect(logical_w - 40, 11, 28, 28, 14, 0x242439);
+    paper.text(logical_w - 40, 11, 28, 18, 0xfff3d7, false, true, "×");
+    paper.rect(14, footer + 14, 8, 8, 4, 0xffcf68);
     paper.text(
         29,
-        252,
-        102,
+        footer + 6,
+        99,
         14,
         0xfff3d7,
         true,
         false,
         &names::label(profile.active),
     );
+    let many = scene.hits.iter().flatten().count() > 1;
+    let label = match (many, logical_w >= 325) {
+        (true, true) => "Tap a pet to switch   ·   Pets ›",
+        (false, true) => "Unlock friends   ·   Quests ›",
+        (true, false) => "Pets ›",
+        (false, false) => "Quests ›",
+    };
     paper.text(
-        132,
-        253,
-        186,
+        130,
+        footer + 7,
+        logical_w - 154,
         12,
         0xcbf5e5,
         true,
         true,
-        if scene.hits.iter().flatten().count() > 1 {
-            "Tap a pet to switch    ·    Pets ›"
-        } else {
-            "Unlock friends    ·    Quests ›"
-        },
+        label,
     );
+    for j in 0..3 {
+        for i in 0..3 - j {
+            paper.rect(
+                logical_w - 12 - i * 4,
+                footer + 24 - j * 4,
+                2,
+                2,
+                1,
+                0xada9c3,
+            );
+        }
+    }
     GdiFlush();
     for c in std::slice::from_raw_parts_mut(bits, (w * height) as usize) {
         if *c != 0 {

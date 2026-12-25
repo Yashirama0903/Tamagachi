@@ -116,6 +116,7 @@ extern "system" {
         param: *const c_void,
     ) -> Handle;
     pub fn FindWindowW(class: *const u16, name: *const u16) -> Handle;
+    pub fn SetCursor(icon: Handle) -> Handle;
     pub fn LoadCursorW(instance: Handle, id: usize) -> Handle;
     pub fn DefWindowProcW(h: Handle, msg: u32, wp: usize, lp: isize) -> isize;
     pub fn DestroyWindow(h: Handle) -> i32;

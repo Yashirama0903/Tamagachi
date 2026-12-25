@@ -113,7 +113,15 @@ impl Scene {
         self.line(x - 5, y + 1, 11, 0xd98d5c);
     }
 }
+#[cfg(test)]
 pub fn landscape(month: u16, hour: u16, frame: u32) -> Scene {
+    landscape_fit(month, hour, frame, W, 164)
+}
+pub fn landscape_fit(month: u16, hour: u16, frame: u32, width: i32, height: i32) -> Scene {
+    // Keep the sun and moon round when one edge is stretched.
+    let aspect = width as f64 * 164. / (height as f64 * W as f64);
+    let sx = |v: i32| (v as f64 / aspect.max(1.)).round() as i32;
+    let sy = |v: i32| (v as f64 * aspect.min(1.)).round() as i32;
     let t = (frame % 1_000_000) as i32;
     let season = ((month % 12) / 3) as usize;
     let night = !(6..20).contains(&hour);
@@ -162,8 +170,9 @@ pub fn landscape(month: u16, hour: u16, frame: u32) -> Scene {
     let sun = if hour < 12 { 134 } else { 154 };
     for j in (1..=6).rev() {
         let r = 9 + j * 2;
-        for y in -r..=r {
-            let d = (((r * r - y * y) as f64).sqrt()) as i32;
+        let ry = sy(r).max(1);
+        for y in -ry..=ry {
+            let d = sx((((ry * ry - y * y) as f64).sqrt() * r as f64 / ry as f64).round() as i32);
             s.line(
                 sun - d,
                 36 + y,
@@ -172,9 +181,9 @@ pub fn landscape(month: u16, hour: u16, frame: u32) -> Scene {
             );
         }
     }
-    s.oval(sun, 36, 10, 10, 0xffefbf);
+    s.oval(sun, 36, sx(10).max(1), sy(10).max(1), 0xffefbf);
     if night {
-        s.oval(sun + 4, 33, 8, 8, sky(33))
+        s.oval(sun + sx(4), 36 - sy(3), sx(8).max(1), sy(8).max(1), sky(33))
     }
     for (idx, (start, y, w)) in [(7, 33, 14), (73, 47, 17), (166, 22, 12), (201, 56, 19)]
         .into_iter()
@@ -297,14 +306,22 @@ pub fn landscape(month: u16, hour: u16, frame: u32) -> Scene {
     s
 }
 impl Scene {
+    #[cfg(test)]
     pub fn residents(&mut self, p: Profile, frame: u32) {
+        self.fit_residents(p, frame, W, 164)
+    }
+    // Keep pets square when the scene is wider or taller than its default shape.
+    pub fn fit_residents(&mut self, p: Profile, frame: u32, pixel_w: i32, pixel_h: i32) {
         let pets: Vec<_> = Species::ALL.into_iter().filter(|&k| p.allowed(k)).collect();
         let count = pets.len();
         let lanes = if count > 3 { 2 } else { 1 };
         for (i, k) in pets.into_iter().enumerate() {
             let cols = (count + lanes - 1 - i % lanes) / lanes;
             let width = (W - 16) / cols as i32;
-            let size = if count > 3 { 32 } else { 40 };
+            let cap = if count > 3 { 32 } else { 40 };
+            let ratio = pixel_w as f64 * 164. / (pixel_h as f64 * W as f64);
+            let size = (cap as f64 / ratio.max(1.)).round().max(1.) as i32;
+            let tall = (cap as f64 * ratio.min(1.)).round().max(1.) as i32;
             let span = width - size - 3;
             let rate = [26, 42, 37, 18, 29, 38][k as usize];
             let t = frame % 1_000_000;
@@ -322,7 +339,7 @@ impl Scene {
             } else {
                 122 + 32 * (i % 2) as i32
             };
-            let y = base - size;
+            let y = base - tall;
             let pause = phase < 0 || phase >= span && phase < span + 9;
             let pose = if pause {
                 if t % 23 == 0 {
@@ -341,9 +358,9 @@ impl Scene {
                 2,
                 if k == p.active { 0xffcf68 } else { 0x637e87 },
             );
-            for j in 0..size {
+            for j in 0..tall {
                 for u in 0..size {
-                    let pixel = img[(j * 48 / size) as usize][(u * 48 / size) as usize];
+                    let pixel = img[(j * 48 / tall) as usize][(u * 48 / size) as usize];
                     if pixel != 0 {
                         self.line(x + u, y + j, 1, pixel & 0xffffff)
                     }
