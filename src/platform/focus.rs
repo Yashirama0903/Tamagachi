@@ -110,7 +110,131 @@ impl Clock {
         }
     }
 }
+#[derive(Clone, Copy)]
+pub(super) struct Arrival {
+    home: Point,
+    start: Point,
+    end: Point,
+}
+
+fn lane(area: Rect, side: i32) -> (Point, Point) {
+    let y = area.bottom - side;
+    let height = (side * 5 / 4).min((y - area.top).max(0));
+    let width = (area.right - area.left - side).max(0);
+    for fraction in [88, 76, 64, 52, 40, 28, 16, 96, 4] {
+        let start = Point {
+            x: area.left + width * fraction / 100,
+            y,
+        };
+        let end = Point {
+            y: y - height,
+            ..start
+        };
+        if route::safe(start, area, side) == start && route::flight(start, end, area, side) == end {
+            return (start, end);
+        }
+    }
+    let start = route::safe(
+        Point {
+            x: area.left + width * 3 / 4,
+            y,
+        },
+        area,
+        side,
+    );
+    (
+        start,
+        route::flight(
+            start,
+            Point {
+                y: start.y - height,
+                ..start
+            },
+            area,
+            side,
+        ),
+    )
+}
+
+unsafe fn enter(h: Handle) {
+    let s = state();
+    let home = pos(h);
+    let mut r = Rect::default();
+    let fg = GetForegroundWindow();
+    let pt = if fg != 0 && fg != GetShellWindow() && GetWindowRect(fg, &mut r) != 0 {
+        Point {
+            x: (r.left + r.right) / 2,
+            y: (r.top + r.bottom) / 2,
+        }
+    } else {
+        center(home, s.side)
+    };
+    let area = monitor(pt).work;
+    let (start, end) = lane(area, s.side);
+    edit(|s| {
+        s.page = Page::Alarm;
+        s.arrival = Some(Arrival { home, start, end });
+    });
+    KillTimer(h, ANIMATE);
+    if s.paused || !draw(h, start, s.side, Pose::Climb(0)) {
+        reveal(h);
+        return;
+    }
+    layer(h);
+    arm(h);
+}
+pub(super) unsafe fn reveal(h: Handle) {
+    let s = state();
+    KillTimer(h, ANIMATE);
+    if let Some(a) = s.arrival {
+        let area = monitor(center(a.end, s.side)).work;
+        let at = route::safe(a.end, area, s.side);
+        draw(h, at, s.side, Pose::Clock(0, s.clock.relax));
+        panel::open(h);
+    }
+}
+pub(super) unsafe fn climb(h: Handle) {
+    let s = state();
+    let (Some(a), Pose::Climb(i)) = (s.arrival, s.pose) else {
+        return;
+    };
+    if i >= 32 {
+        reveal(h);
+        return;
+    }
+    let f = i + 1;
+    // Three pulls. The body rises as the leading paw takes its weight,
+    // with a brief rest while the other paw comes up.
+    let t = f.saturating_sub(8) as i32;
+    let lift = 8 * (t / 8) + [0, 0, 1, 3, 6, 7, 8, 8][t as usize % 8];
+    let at = Point {
+        x: a.start.x,
+        y: a.start.y + (a.end.y - a.start.y) * lift / 24,
+    };
+    if draw(h, at, s.side, Pose::Climb(f)) {
+        arm(h)
+    } else {
+        reveal(h)
+    }
+}
+unsafe fn leave(h: Handle) {
+    let s = state();
+    if let Some(a) = s.arrival {
+        KillTimer(h, ANIMATE);
+        panel::close();
+        edit(|s| {
+            s.arrival = None;
+            s.page = Page::Care;
+        });
+        layer(h);
+        let home = route::safe(a.home, monitor(center(a.home, s.side)).work, s.side);
+        draw(h, home, s.side, Pose::Idle);
+    }
+}
 pub(super) unsafe fn control(h: Handle, id: u32) {
+    if state().arrival.is_some() {
+        leave(h);
+    }
     if id == 40 {
         panel::close();
         if state().hidden {
@@ -158,9 +282,7 @@ pub(super) unsafe fn tick(h: Handle) {
         if s.hidden {
             show(h, true)
         }
-        edit(|s| s.page = Page::Alarm);
-        pose(h, Pose::Bounce(0));
-        panel::open(h);
+        enter(h);
     } else {
         if !s.hidden && s.game.is_none() {
             pose(h, Pose::Clock(remain as u16, s.clock.relax));

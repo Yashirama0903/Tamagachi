@@ -64,6 +64,7 @@ struct Grab {
 struct State {
     owner: Handle,
     clock: focus::Clock,
+    arrival: Option<focus::Arrival>,
     modal: bool,
     page: Page,
     panel: Handle,
@@ -158,6 +159,7 @@ unsafe fn layer(h: Handle) {
     let s = state();
     let flags = 0x13; // no move, no resize, no activation
     if s.on_top
+        || s.page == Page::Alarm
         || (s.panel_open && !matches!(s.page, Page::Ask(_)))
         || s.game.is_some()
         || s.grab.is_some()
@@ -205,6 +207,7 @@ unsafe fn arm(h: Handle) {
         return;
     }
     let delay = match s.pose {
+        Pose::Climb(_) => 45,
         Pose::Blink => 145,
         Pose::Happy => 850,
         Pose::Eat(..) => 170,
@@ -263,7 +266,12 @@ unsafe fn reposition(h: Handle, reset: bool, dpi: u32) {
 }
 unsafe fn grab(h: Handle, p: Point) {
     if state().page == Page::Alarm {
-        focus::control(h, 46);
+        if !state().panel_open {
+            focus::reveal(h);
+        } else {
+            focus::control(h, 46);
+        }
+        return;
     }
     fetch::stop();
     let here = pos(h);
@@ -546,13 +554,7 @@ unsafe fn roam(h: Handle) -> Pose {
 unsafe fn animate(h: Handle) {
     let s = state();
     if s.page == Page::Alarm {
-        match s.pose {
-            Pose::Bounce(i) if i < 9 => pose(h, Pose::Bounce(i + 1)),
-            _ => {
-                pose(h, Pose::Happy);
-                KillTimer(h, ANIMATE);
-            }
-        }
+        focus::climb(h);
         return;
     }
     if s.clock.active() {

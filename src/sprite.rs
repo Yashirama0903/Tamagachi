@@ -23,6 +23,7 @@ pub enum Pose {
     Eat(u8, bool), // frame, treat
     Ball,
     Clock(u16, bool),
+    Climb(u8),
     Nap(u8),
     Rub(u8),
     Trot(u8, bool),
@@ -544,6 +545,50 @@ pub fn render(pose: Pose, kind: Species) -> Frame {
         c.block(39, 6, 1, 1, MILK);
     }
     match pose {
+        Pose::Climb(i) => {
+            // First hook both paws over the lip. As the chest clears it,
+            // alternate the supporting paw and the one reaching up.
+            let n = i.min(32) as i32;
+            let offset =
+                [36, 35, 32, 28, 24, 21, 19, 19, 18, 17, 14, 10, 6, 3, 1, 0][n.min(15) as usize];
+            let old = c.0;
+            c.0 = [[0; SIDE]; SIDE];
+            let lip = (40 + (n - 9).max(0)).min(48);
+            for row in offset..lip {
+                c.0[row as usize] = old[(row - offset) as usize];
+            }
+            if lip < 48 {
+                let len = (17 - (n - 12).max(0) * 3).max(1);
+                c.block(21 - len, lip, 2 * len, 1, INK);
+                if lip < 47 {
+                    c.block(21 - len, lip + 1, 2 * len, 1, MINT);
+                }
+            }
+            for (x, lag) in [(6, 0), (32, 4)] {
+                if n < lag / 2 {
+                    continue;
+                }
+                let reach = [0, 2, 6, 10, 9, 6, 4, 1][((n + lag) % 8) as usize];
+                let y = if n < 10 {
+                    39
+                } else if n < 15 {
+                    39 - (n - 10)
+                } else {
+                    36 - reach
+                };
+                let shoulder = (35 + offset).min(39);
+                c.block(x - 2, y, 5, (shoulder - y).max(0), INK);
+                c.block(x - 1, y, 3, (shoulder - y).max(0), palette[2]);
+                c.oval(x, y, 4, 3, INK);
+                c.oval(x, y, 3, 2, palette[1]);
+                for toe in [-1, 1] {
+                    c.block(x + toe, y + 1, 1, 2, palette[2]);
+                }
+            }
+            if n >= 26 {
+                c.spark(41, 8 + (n - 26) / 2);
+            }
+        }
         Pose::Clock(seconds, relax) => {
             // Backlit timer in the front paws.
             let light = if relax { 0xffffdf8b } else { 0xff96f9db };
@@ -740,6 +785,21 @@ fn all_poses_have_clickable_faces_and_clear_corners() {
     }
 }
 
+#[test]
+fn every_pet_peeks_then_pulls_itself_up() {
+    for kind in Species::ALL {
+        let peek = render(Pose::Climb(0), kind);
+        assert!(peek[..33].iter().flatten().all(|&p| p == 0));
+        for i in 0..=32 {
+            let f = render(Pose::Climb(i), kind);
+            assert!(f.iter().flatten().any(|&p| p != 0));
+            if i >= 15 {
+                assert_ne!(f[24][19], 0);
+            }
+        }
+        assert_ne!(render(Pose::Climb(15), kind), render(Pose::Climb(19), kind));
+    }
+}
 #[test]
 fn every_species_supports_every_motion() {
     let mut unique = Vec::new();

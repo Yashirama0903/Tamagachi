@@ -274,14 +274,30 @@ fn live_overlay() {
         click(98, 259);
         assert!(matches!(state().pose, Pose::Clock(1559..=1560, false)));
         assert_eq!(GetWindowLongW(h, -20) & 8, 0);
+        let home = pos(h);
         let fg = GetForegroundWindow();
         edit(|s| s.clock.deadline = now() - 1);
         focus::tick(h);
         assert_eq!(state().page, Page::Alarm);
+        assert_eq!(state().pose, Pose::Climb(0));
+        assert!(!state().panel_open);
+        let start = pos(h);
+        for i in 1..=32 {
+            let last = pos(h);
+            animate(h);
+            assert_eq!(state().pose, Pose::Climb(i));
+            assert!(pos(h).y <= last.y);
+            assert!(!state().panel_open);
+        }
+        assert!(pos(h).y < start.y);
+        animate(h);
+        assert!(state().panel_open);
+        assert_eq!(state().pose, Pose::Clock(0, false));
         assert_ne!(GetWindowLongW(h, -20) & 8, 0);
         assert_eq!(GetForegroundWindow(), fg);
         click(65, 102);
         assert!(state().clock.relax);
+        assert_eq!(pos(h), home);
         assert_eq!(GetWindowLongW(h, -20) & 8, 0);
         command(h, 40);
         click(260, 262);
