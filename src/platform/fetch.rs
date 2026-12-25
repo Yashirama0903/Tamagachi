@@ -289,27 +289,10 @@ impl Game {
         false
     }
 }
+// As in v0.3, move one fixed sprite through every stage of fetch.
 unsafe fn place(g: Game) {
     let p = g.at();
-    let effects = match g.stage {
-        Stage::Held => {
-            // Reuse the parked sprite. No large animated DIB in the input loop.
-            SetWindowPos(state().ball, -1, p.x, p.y, 0, 0, 0x11);
-            return;
-        }
-        Stage::Flying => 2,
-        Stage::Chasing if g.air < 0.93 => 3,
-        _ => 0,
-    };
-    drawing::ball(
-        state().ball,
-        p,
-        g.diameter,
-        g.frame,
-        effects,
-        (g.vx, g.vy),
-        g.court,
-    );
+    SetWindowPos(state().ball, -1, p.x, p.y, 0, 0, 0x11);
 }
 unsafe fn take(p: Point) {
     let s = state();
@@ -472,6 +455,12 @@ pub(super) unsafe fn simulate(h: Handle) {
     let mut vertical = false;
     for _ in 0..1200 {
         tick(h);
+        let ball = state().game.unwrap();
+        let mut bounds = Rect::default();
+        assert_ne!(GetWindowRect(state().ball, &mut bounds), 0);
+        assert_eq!(bounds.right - bounds.left, g.diameter);
+        assert_eq!(bounds.bottom - bounds.top, g.diameter);
+        assert_eq!(pos(state().ball), ball.at());
         moved |= pos(h).x != g.origin.x;
         vertical |= (pos(h).y - g.origin.y).abs() > 45;
         if state().game.unwrap().stage == Stage::Ready {
