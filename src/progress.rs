@@ -193,13 +193,17 @@ fn calendar_day(y: u32, m: u32, d: u32) -> u32 {
     let month = if m < 3 { m + 9 } else { m - 3 };
     year * 365 + year / 4 - year / 100 + year / 400 + (153 * month + 2) / 5 + d
 }
-pub fn today() -> u32 {
+pub fn local_time() -> [u16; 8] {
     #[link(name = "kernel32")]
     extern "system" {
         fn GetLocalTime(t: *mut u16);
     }
     let mut t = [0u16; 8];
     unsafe { GetLocalTime(t.as_mut_ptr()) }
+    t
+}
+pub fn today() -> u32 {
+    let t = local_time();
     calendar_day(t[0] as u32, t[1] as u32, t[3] as u32)
 }
 #[derive(Clone, Copy)]

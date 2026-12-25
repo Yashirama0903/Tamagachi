@@ -1,6 +1,18 @@
 //! One UI thread owns the window. State is copied across callbacks so a nested
 //! Win32 message never holds a mutable borrow through a call into user32.
 mod desktop;
+mod focus;
+mod routines;
+const CLOCK: usize = 8;
+const HABITS: usize = 9;
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+enum Page {
+    #[default]
+    Care,
+    Timer,
+    Alarm,
+    Ask(u32),
+}
 mod drawing;
 mod fetch;
 mod names;
@@ -49,6 +61,9 @@ struct Grab {
 #[derive(Clone, Copy, Default)]
 struct State {
     owner: Handle,
+    clock: focus::Clock,
+    modal: bool,
+    page: Page,
     panel: Handle,
     panel_open: bool,
     picker: bool,
@@ -140,7 +155,11 @@ fn center(p: Point, side: i32) -> Point {
 unsafe fn layer(h: Handle) {
     let s = state();
     let flags = 0x13; // no move, no resize, no activation
-    if s.on_top || s.panel_open || s.game.is_some() || s.grab.is_some() {
+    if s.on_top
+        || (s.panel_open && !matches!(s.page, Page::Ask(_)))
+        || s.game.is_some()
+        || s.grab.is_some()
+    {
         SetWindowPos(h, -1, 0, 0, 0, 0, flags);
         return;
     }
@@ -174,6 +193,9 @@ unsafe fn arm(h: Handle) {
     KillTimer(h, ANIMATE);
     let s = state();
     if s.profile.is_none() || s.paused || s.hidden || s.grab.is_some() || s.game.is_some() {
+        return;
+    }
+    if s.clock.active() && s.page != Page::Alarm {
         return;
     }
     let delay = match s.pose {
@@ -234,6 +256,9 @@ unsafe fn reposition(h: Handle, reset: bool, dpi: u32) {
     panel::paint(h);
 }
 unsafe fn grab(h: Handle, p: Point) {
+    if state().page == Page::Alarm {
+        focus::control(h, 46);
+    }
     fetch::stop();
     let here = pos(h);
     let offset = Point {
@@ -413,6 +438,7 @@ unsafe fn act(h: Handle, action: Action) {
     let before = care.bond;
     let mut msg = care.apply(action);
     if !skip {
+        routines::record(action);
         progress::reward(&mut care, p.active, p.seed, action);
         if p.record(action, care, progress::today()) {
             msg = "New pet unlocked! Open Pets.";
@@ -443,6 +469,8 @@ unsafe fn act(h: Handle, action: Action) {
 unsafe fn rub(h: Handle, lp: isize) {
     let s = state();
     if s.picker
+        || s.clock.active()
+        || matches!(s.page, Page::Ask(_))
         || s.grab.is_some()
         || s.game.is_some()
         || matches!(s.pose, Pose::Eat(..) | Pose::Rub(..))
@@ -511,6 +539,19 @@ unsafe fn roam(h: Handle) -> Pose {
 }
 unsafe fn animate(h: Handle) {
     let s = state();
+    if s.page == Page::Alarm {
+        match s.pose {
+            Pose::Bounce(i) if i < 9 => pose(h, Pose::Bounce(i + 1)),
+            _ => {
+                pose(h, Pose::Happy);
+                KillTimer(h, ANIMATE);
+            }
+        }
+        return;
+    }
+    if s.clock.active() {
+        return;
+    }
     let next = match s.pose {
         Pose::Eat(i, t) if i < 7 => Pose::Eat(i + 1, t),
         Pose::Eat(..) => Pose::Happy,
@@ -640,11 +681,27 @@ unsafe fn command(h: Handle, id: u32) {
         panel::open(h);
         return;
     }
+    if id == 0 {
+        return;
+    }
+    if state().page == Page::Alarm && !matches!(id, 47..=49 | 46 | 7) {
+        focus::control(h, 46);
+        if id == 20 {
+            return;
+        }
+    }
+    if state().page != Page::Care && !matches!(id, 40..=50 | 20) {
+        panel::close();
+    }
     if id != 0 {
         KillTimer(h, DISMISS);
         fetch::stop();
     }
     match id {
+        40..=50 => {
+            focus::control(h, id);
+            return;
+        }
         25 => {
             if state().hidden {
                 show(h, true)
@@ -679,7 +736,9 @@ unsafe fn command(h: Handle, id: u32) {
                 command(h, 24);
             }
             KillTimer(h, DISMISS);
+            edit(|s| s.modal = true);
             names::prompt(h);
+            edit(|s| s.modal = false);
         }
         30..=35 => {
             edit(|s| s.detail = Some(Species::ALL[(id - 30) as usize]));
@@ -829,6 +888,8 @@ unsafe fn build_menu(s: State) -> Handle {
         item(11, 0, "Give a &treat");
         item(12, 0, "Play &fetch");
         item(13, 0, "Take a &nap");
+        item(40, 0, "&Pomodoro timer");
+        item(50, if !s.clock.quiet { 8 } else { 0 }, "Care reminders");
         item(0, 0x800, "");
         item(24, 0, "&Care and stats");
         item(25, 0, "&Pets and quests");
@@ -872,7 +933,9 @@ unsafe fn menu(h: Handle) {
     let p = cursor();
     // Only an explicit context menu requests foreground for keyboard dismissal.
     SetForegroundWindow(h);
+    edit(|s| s.modal = true);
     let choice = TrackPopupMenu(popup, 0x100 | 2, p.x, p.y, 0, h, null());
+    edit(|s| s.modal = false);
     DestroyMenu(popup);
     PostMessageW(h, 0, 0, 0);
     command(h, choice);
@@ -920,6 +983,11 @@ unsafe extern "system" fn window(h: Handle, msg: u32, wp: usize, lp: isize) -> i
                         panel::close();
                     }
                 }
+            }
+            CLOCK => focus::tick(h),
+            HABITS => {
+                SetTimer(h, HABITS, 180000, 0);
+                routines::check(h);
             }
             END_FETCH => fetch::stop(),
             DRAG => {
@@ -1071,6 +1139,7 @@ unsafe fn open() -> Result<Handle, &'static str> {
             kind,
             class_icon: icon,
             owner: h,
+            clock: focus::Clock::load(),
             care,
             save_error,
             side,
@@ -1089,6 +1158,7 @@ unsafe fn open() -> Result<Handle, &'static str> {
     }
     edit(|s| s.ready = true);
     connect(h);
+    SetTimer(h, HABITS, 18000, 0);
     if profile.is_none() {
         panel::open(h);
         if state().panel == 0 {
@@ -1099,6 +1169,10 @@ unsafe fn open() -> Result<Handle, &'static str> {
         ShowWindow(h, SW_SHOWNOACTIVATE);
         layer(h);
         arm(h);
+        if state().clock.active() {
+            SetTimer(h, CLOCK, 1000, 0);
+            focus::tick(h);
+        }
     }
     Ok(h)
 }

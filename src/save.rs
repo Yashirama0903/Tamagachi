@@ -83,6 +83,8 @@ pub fn path() -> Option<std::path::PathBuf> {
     Some(dir.join("care.sqlite3"))
 }
 const SCHEMA:&str="CREATE TABLE IF NOT EXISTS care(id INTEGER PRIMARY KEY,food INTEGER,mood INTEGER,energy INTEGER,bond INTEGER,health INTEGER,updated INTEGER);
+CREATE TABLE IF NOT EXISTS focus(id INTEGER PRIMARY KEY,study INTEGER,rest INTEGER,relax INTEGER,deadline INTEGER,paused INTEGER,quiet INTEGER);
+CREATE TABLE IF NOT EXISTS habits(slot INTEGER,activity INTEGER,day INTEGER,minute INTEGER,stamp INTEGER,PRIMARY KEY(slot,activity,day,minute));
 CREATE TABLE IF NOT EXISTS nicknames(slot INTEGER PRIMARY KEY, name TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS home_v1(id INTEGER PRIMARY KEY, starter INTEGER, active INTEGER, seed INTEGER, last_day INTEGER, streak INTEGER, best INTEGER, catches INTEGER, strokes INTEGER, meals INTEGER, bond INTEGER, size INTEGER, above INTEGER, stay INTEGER);
 CREATE TRIGGER IF NOT EXISTS keep_starter BEFORE UPDATE ON home_v1 WHEN NEW.starter != OLD.starter OR NEW.seed != OLD.seed BEGIN SELECT RAISE(ABORT,'Starter already chosen'); END;";
@@ -160,7 +162,7 @@ pub fn store(path: &Path, p: Profile, c: Care) -> Result<(), ()> {
     COMMIT;",c.full,c.mood,c.energy,c.bond,c.health,c.at);
     run::<1>(path, &stmt).map(|_| ())
 }
-fn run<const N: usize>(path: &Path, query: &str) -> Result<Option<[u64; N]>, ()> {
+pub(crate) fn run<const N: usize>(path: &Path, query: &str) -> Result<Option<[u64; N]>, ()> {
     let sql = CString::new(format!("{SCHEMA}{query}")).map_err(|_| ())?;
     use std::os::windows::ffi::OsStrExt;
     let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();

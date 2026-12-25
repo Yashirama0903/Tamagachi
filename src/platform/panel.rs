@@ -287,7 +287,144 @@ impl Paper {
             self.text(18, 232, 300, 15, 0xffffff, true, true, &button);
         }
     }
+    unsafe fn button(&self, x: i32, y: i32, w: i32, label: &str, primary: bool) {
+        self.rect(x, y, w, 36, 13, if primary { GREEN } else { 0xe6eee9 });
+        self.text(
+            x,
+            y + 5,
+            w,
+            15,
+            if primary { 0xffffff } else { INK },
+            true,
+            true,
+            label,
+        )
+    }
+    unsafe fn special(&self, s: State) {
+        let h = page_height(s);
+        self.rect(0, 0, WIDTH, h, 20, INK);
+        self.rect(2, 2, WIDTH - 4, h - 6, 18, PAPER);
+        self.rect(288, 12, 34, 34, 17, 0xeee7dc);
+        self.text(288, 12, 34, 22, INK, false, true, "×");
+        let c = s.clock;
+        match s.page {
+            Page::Timer => {
+                self.text(18, 10, 230, 20, INK, true, false, "Pomodoro");
+                let label = if c.active() {
+                    c.label()
+                } else {
+                    format!("Focus   {:02}:00", c.study)
+                };
+                self.rect(
+                    16,
+                    56,
+                    304,
+                    62,
+                    15,
+                    if c.relax { 0xffeac4 } else { 0xd4f1e2 },
+                );
+                self.text(16, 64, 304, 31, GREEN, true, true, &label);
+                for (y, name, n) in [(130, "Focus", c.study), (175, "Break", c.rest)] {
+                    self.text(22, y + 4, 88, 16, INK, true, false, name);
+                    self.button(121, y, 41, "−", false);
+                    self.text(162, y + 5, 115, 15, INK, true, true, &format!("{n} min"));
+                    self.button(277, y, 41, "+", false);
+                }
+                self.text(
+                    16,
+                    216,
+                    304,
+                    13,
+                    0x695870,
+                    false,
+                    true,
+                    if c.active() {
+                        "Changes apply to the next session."
+                    } else {
+                        "I’ll hold the timer on your desktop."
+                    },
+                );
+                self.button(
+                    16,
+                    249,
+                    178,
+                    if c.paused > 0 {
+                        "Resume"
+                    } else if c.active() {
+                        "Pause"
+                    } else {
+                        "Start focus"
+                    },
+                    true,
+                );
+                self.button(
+                    202,
+                    249,
+                    118,
+                    if c.active() { "Stop" } else { "Start break" },
+                    false,
+                );
+            }
+            Page::Alarm => {
+                self.text(
+                    18,
+                    11,
+                    264,
+                    20,
+                    GREEN,
+                    true,
+                    false,
+                    if c.relax {
+                        "Break complete!"
+                    } else {
+                        "Time for a break!"
+                    },
+                );
+                let msg = if c.relax {
+                    format!("Ready to focus for {} minutes?", c.study)
+                } else {
+                    format!("Stretch with me for {} minutes?", c.rest)
+                };
+                self.text(18, 46, 300, 15, INK, false, false, &msg);
+                self.button(
+                    14,
+                    85,
+                    122,
+                    if c.relax {
+                        "Start focus"
+                    } else {
+                        "Start break"
+                    },
+                    true,
+                );
+                self.button(142, 85, 100, "Snooze 5m", false);
+                self.button(248, 85, 75, "Dismiss", false);
+            }
+            Page::Ask(id) => {
+                let (title, label) = match id {
+                    10 => (
+                        if s.care.full <= 22 {
+                            "I’m hungry!"
+                        } else {
+                            "Our usual mealtime?"
+                        },
+                        "Feed a meal",
+                    ),
+                    12 => ("Up for our usual game?", "Play fetch"),
+                    _ => ("Time for a little snooze?", "Take a nap"),
+                };
+                self.text(18, 12, 266, 18, GREEN, true, false, title);
+                self.button(16, 55, 178, label, true);
+                self.button(202, 55, 118, "Later", false);
+            }
+            _ => {}
+        }
+    }
     unsafe fn paint(&self, s: State) {
+        if s.page != Page::Care {
+            self.special(s);
+            return;
+        }
         if s.game.is_some() {
             self.rect(0, 0, WIDTH, 62, 18, INK);
             self.rect(2, 2, WIDTH - 4, 56, 16, PAPER);
@@ -306,7 +443,7 @@ impl Paper {
             self.text(288, 12, 34, 22, INK, false, true, "×");
             return;
         }
-        let height = if s.picker { HEIGHT } else { HEIGHT + 45 };
+        let height = page_height(s);
         self.rect(0, 0, WIDTH, height, 21, INK);
         self.rect(2, 2, WIDTH - 4, height - 6, 19, PAPER);
         let first = s.profile.is_none();
@@ -334,6 +471,18 @@ impl Paper {
             }
         } else {
             self.text(16, 9, 90, 21, INK, true, false, &names::label(s.kind));
+            let clock_label = s.clock.label();
+            self.button(
+                16,
+                319,
+                304,
+                if s.clock.active() {
+                    &clock_label
+                } else {
+                    "Pomodoro timer"
+                },
+                false,
+            );
             self.rect(16, 274, 188, 36, 14, GREEN);
             self.text(16, 279, 188, 15, 0xffffff, true, true, "Roam now");
             self.rect(213, 274, 107, 36, 14, 0xeee7dc);
@@ -456,9 +605,61 @@ impl Paper {
         }
     }
 }
+fn page_height(s: State) -> i32 {
+    match s.page {
+        Page::Timer => 304,
+        Page::Alarm => 139,
+        Page::Ask(_) => 109,
+        Page::Care if s.game.is_some() => 62,
+        Page::Care if s.picker => HEIGHT,
+        Page::Care => 374,
+    }
+}
 pub fn hit(x: i32, y: i32) -> u32 {
     if (284..327).contains(&x) && (8..50).contains(&y) {
         return 20;
+    }
+    let c = state().clock;
+    match state().page {
+        Page::Timer => {
+            return match (x, y) {
+                (121..=162, 130..=166) => 41,
+                (277..=318, 130..=166) => 42,
+                (121..=162, 175..=211) => 43,
+                (277..=318, 175..=211) => 44,
+                (16..=194, 249..=285) => 45,
+                (202..=320, 249..=285) => {
+                    if c.active() {
+                        46
+                    } else {
+                        47
+                    }
+                }
+                _ => 0,
+            }
+        }
+        Page::Alarm => {
+            return match (x, y) {
+                (14..=136, 85..=121) => {
+                    if c.relax {
+                        49
+                    } else {
+                        47
+                    }
+                }
+                (142..=242, 85..=121) => 48,
+                (248..=323, 85..=121) => 46,
+                _ => 0,
+            }
+        }
+        Page::Ask(id) => {
+            return match (x, y) {
+                (16..=194, 55..=91) => id,
+                (202..=320, 55..=91) => 20,
+                _ => 0,
+            }
+        }
+        Page::Care => {}
     }
     if state().game.is_some() {
         return 0;
@@ -497,6 +698,9 @@ pub fn hit(x: i32, y: i32) -> u32 {
         }
         return 0;
     }
+    if (319..355).contains(&y) && (16..320).contains(&x) {
+        return 40;
+    }
     if (274..311).contains(&y) {
         return match x {
             16..=204 => 18,
@@ -516,16 +720,7 @@ pub unsafe fn paint(h: Handle) {
     }
     let dpi = GetDpiForWindow(h);
     let w = scale(WIDTH, dpi);
-    let height = scale(
-        if s.game.is_some() {
-            62
-        } else if s.picker {
-            HEIGHT
-        } else {
-            HEIGHT + 45
-        },
-        dpi,
-    );
+    let height = scale(page_height(s), dpi);
     let p = pos(h);
     let r = monitor(center(p, s.side)).work;
     let x = (p.x + s.side / 2 - w / 2).clamp(r.left, (r.right - w).max(r.left));
@@ -574,7 +769,13 @@ pub unsafe fn paint(h: Handle) {
     }
     #[cfg(test)]
     if let Ok(folder) = std::env::var("TAMAGACHI_PREVIEW") {
-        let name = if s.detail.is_some() {
+        let name = if s.page == Page::Timer {
+            "timer"
+        } else if s.page == Page::Alarm {
+            "alarm"
+        } else if matches!(s.page, Page::Ask(_)) {
+            "ask"
+        } else if s.detail.is_some() {
             if s.profile.is_none() {
                 "confirm"
             } else {
@@ -668,10 +869,18 @@ pub unsafe fn open(h: Handle) {
         s.panel_open = true;
         s.care.advance(now())
     });
+    let quiet = matches!(state().page, Page::Ask(_)) && !state().on_top;
+    SetWindowPos(state().panel, if quiet { -2 } else { -1 }, 0, 0, 0, 0, 0x13);
     layer(h);
+    if quiet {
+        let above = GetWindow(h, 3);
+        if above != state().panel {
+            SetWindowPos(state().panel, above, 0, 0, 0, 0, 0x13);
+        }
+    }
     paint(h);
     ShowWindow(state().panel, SW_SHOWNOACTIVATE);
-    if !state().picker && state().game.is_none() {
+    if state().page == Page::Care && !state().picker && state().game.is_none() {
         SetTimer(h, DISMISS, 12000, 0);
     }
     SetTimer(h, REFRESH, 30000, 0);
@@ -688,6 +897,7 @@ pub unsafe fn close() {
         s.picker = false;
         s.detail = None;
         s.panel_open = false;
+        s.page = Page::Care;
         s.note = ""
     });
     layer(s.owner);

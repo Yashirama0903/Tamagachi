@@ -51,6 +51,14 @@ impl Surface {
             std::slice::from_raw_parts_mut(bits, (side * side) as usize),
             super::state().kind,
         );
+        #[cfg(test)]
+        if matches!(pose, Pose::Clock(..)) && side >= 80 {
+            if let Ok(folder) = std::env::var("TAMAGACHI_PREVIEW") {
+                let bytes =
+                    std::slice::from_raw_parts(bits.cast::<u8>(), (side * side * 4) as usize);
+                std::fs::write(format!("{folder}/held-{side}x{side}.raw"), bytes).unwrap();
+            }
+        }
         Some(Self {
             dc,
             bitmap,

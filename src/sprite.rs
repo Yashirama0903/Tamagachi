@@ -22,6 +22,7 @@ pub enum Pose {
     Happy,
     Eat(u8, bool), // frame, treat
     Ball,
+    Clock(u16, bool),
     Nap(u8),
     Rub(u8),
     Trot(u8, bool),
@@ -543,6 +544,40 @@ pub fn render(pose: Pose, kind: Species) -> Frame {
         c.block(39, 6, 1, 1, MILK);
     }
     match pose {
+        Pose::Clock(seconds, relax) => {
+            // Backlit timer in the front paws.
+            let light = if relax { 0xffffdf8b } else { 0xff96f9db };
+            c.block(1, 32, 38, 15, INK);
+            c.block(2, 33, 36, 13, light);
+            c.block(3, 34, 34, 11, 0xff203446);
+            let digits = [
+                0x7b6f, 0x2492, 0x73e7, 0x73cf, 0x5bc9, 0x79cf, 0x79ef, 0x7249, 0x7bef, 0x7bcf,
+            ];
+            for (i, n) in [
+                seconds / 600,
+                seconds / 60 % 10,
+                seconds % 60 / 10,
+                seconds % 10,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let bits = digits[n as usize % 10];
+                let x = [5, 12, 22, 29][i];
+                for j in 0..15 {
+                    if bits & (1 << (14 - j)) != 0 {
+                        c.block(x + 2 * (j % 3), 35 + (j / 3) * 2, 2, 2, light);
+                    }
+                }
+            }
+            for y in [37, 41] {
+                c.block(19, y, 2, 2, light);
+            }
+            for x in [3, 37] {
+                c.dot(x, 35, 3, INK);
+                c.dot(x, 35, 2, palette[1]);
+            }
+        }
         Pose::Eat(i, treat) => {
             let y = 36 - (i % 2) as i32 * 4;
             c.food(19, y, treat, i);
@@ -712,7 +747,7 @@ fn every_species_supports_every_motion() {
         let face = render(Pose::Idle, kind);
         assert!(!unique.contains(&face));
         unique.push(face);
-        for i in 0..18 {
+        for i in 0..56 {
             for pose in [
                 Pose::Idle,
                 Pose::Picked,
@@ -727,6 +762,7 @@ fn every_species_supports_every_motion() {
                 Pose::Wag(i),
                 Pose::Bounce(i),
                 Pose::Ball,
+                Pose::Clock(1500, false),
                 Pose::Hungry(i),
             ] {
                 let f = render(pose, kind);
