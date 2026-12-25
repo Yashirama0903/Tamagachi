@@ -240,6 +240,13 @@ pub(super) fn start() {
     });
 }
 pub(super) fn snapshot(work: Rect) -> (u64, Vec<Rect>) {
+    let (n, mut icons) = icon_snapshot(work);
+    if let Some(r) = biome::bounds() {
+        icons.push(r);
+    }
+    (n.wrapping_add(biome::revision()), icons)
+}
+fn icon_snapshot(work: Rect) -> (u64, Vec<Rect>) {
     if let Ok(cache) = ICONS.lock() {
         if let Some(v) = cache.1.as_ref() {
             return (cache.0, v.clone());
@@ -256,7 +263,10 @@ pub(super) fn snapshot(work: Rect) -> (u64, Vec<Rect>) {
     )
 }
 pub(super) fn version() -> u64 {
-    ICONS.lock().map_or(0, |c| c.0)
+    ICONS
+        .lock()
+        .map_or(0, |c| c.0)
+        .wrapping_add(biome::revision())
 }
 #[test]
 fn taskbar_clearance() {

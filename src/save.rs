@@ -83,6 +83,7 @@ pub fn path() -> Option<std::path::PathBuf> {
     Some(dir.join("care.sqlite3"))
 }
 const SCHEMA:&str="CREATE TABLE IF NOT EXISTS care(id INTEGER PRIMARY KEY,food INTEGER,mood INTEGER,energy INTEGER,bond INTEGER,health INTEGER,updated INTEGER);
+CREATE TABLE IF NOT EXISTS meadow(id INTEGER PRIMARY KEY,visible INTEGER,x INTEGER,y INTEGER);
 CREATE TABLE IF NOT EXISTS focus(id INTEGER PRIMARY KEY,study INTEGER,rest INTEGER,relax INTEGER,deadline INTEGER,paused INTEGER,quiet INTEGER);
 CREATE TABLE IF NOT EXISTS habits(slot INTEGER,activity INTEGER,day INTEGER,minute INTEGER,stamp INTEGER,PRIMARY KEY(slot,activity,day,minute));
 CREATE TABLE IF NOT EXISTS nicknames(slot INTEGER PRIMARY KEY, name TEXT NOT NULL);

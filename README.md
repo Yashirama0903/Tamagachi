@@ -4,7 +4,7 @@ An offline desktop companion for Windows 11 x64. The portable app uses Rust, Win
 
 ## Start with one pet
 
-Exit any older build by right-clicking the pet and choosing **Exit Tamagachi**. Extract the v0.4.0 ZIP and open **Tamagachi.exe**. This preview build is unsigned.
+Exit any older build by right-clicking the pet and choosing **Exit Tamagachi**. Extract the v0.5.0 ZIP and open **Tamagachi.exe**. This preview build is unsigned.
 
 Pick a portrait to preview a pet. Use **Back** to look around. Choose **Name pet (optional)** to set a nickname. You can also click your pet and choose **Rename** later. Leave the box empty and save to restore the original name. The green confirmation button locks in your permanent main pet. You can switch to earned friends later. Only the main pet advances quests.
 
@@ -28,6 +28,26 @@ Each pet also has a hidden trait assigned when the profile is created. Its effec
 - Click or right-click the pet icon beside the clock, including in the hidden icons area, to feed, play or check quests. Right-clicking the pet gives the same menu. Windows controls tray placement. Hiding is disabled if the tray is unavailable.
 - Choose **Play fetch** or **Play**. Drag and hold the ball still, then release to place it. Flick to send it farther. Your pet runs to the landing spot and carries the ball back. The game uses the current monitor and leaves the taskbar clear. Blocked throws land in nearby reachable space. Right-click the ball or leave it idle for 15 seconds to finish. Starting fetch resumes motion and temporarily brings the pet forward.
 
+## Pomodoro
+
+Click the pet and choose **Pomodoro timer** or use the tray. Set focus from 1 to 99 minutes and breaks from 1 to 60. The starting values are 25 and 5 minutes. Start focus to see your pet hold a clock on the desktop. Click the pet and its countdown for pause, resume or stop. Length changes apply to the next session.
+
+When time runs out the pet comes forward with a reminder over the current window. Start a break or another focus block, snooze five minutes or dismiss. Windows controls what can appear over an exclusive full-screen game. The reminder uses a desktop overlay and needs no browser access. The timer remembers its deadline across sleep and relaunch. Leave the app running to see alerts as they happen.
+
+## Biome widget
+
+Click **Show biome**, then drag the sky to move the window. Click a roaming animal to switch to it. The gold shadow marks the active pet. The footer opens the quest list. Close the widget with the cross, or toggle it from the pet menu. Its visibility and position are saved.
+
+The scene follows the PC's local time and Northern Hemisphere seasons. Clouds drift, cabin smoke rises and leaves, petals or snow move across the landscape. The dragon beats its wings and lifts off, the rabbit hops, the dog bounds, the panda sways, the cat steps lightly and the red panda trots with its striped tail. The desktop pet and the widget residents use the same renderer.
+
+## Care and habits
+
+A meal adds 34 fullness. One point lasts 1,000 seconds, so normal care works out to two or three meals per day. Each fetch costs one extra point. Mood drops about one point per hour, energy recovers passively and bond stays earned.
+
+A pet can ask for food at 22 fullness or below. Each species can also learn times for meals, fetch and naps. The app looks for a matching half-hour either side of the current time on at least three distinct days in the preceding two weeks. It skips suggestions that conflict with current needs and waits at least three hours between prompts per pet. Care prompts stay quiet during focus and breaks. Toggle **Care reminders** in the right-click menu to silence prompts. This does not erase the local history. Only in-app care events contribute.
+
+Fast throws now check the full path of the ball during dragging, flight and bounces. The ball spins with a spark trail and a landing burst. The biome also counts as an obstacle.
+
 ## Earn the other five pets
 
 Open **Pets** and select a locked portrait to see its requirement. Which species each quest unlocks depends on your starter.
@@ -42,7 +62,7 @@ Open **Pets** and select a locked portrait to see its requirement. Which species
 
 A full pet cannot eat. Playing uses energy and makes room for more food. A missed day resets an unfinished streak. Earned friends remain available.
 
-Names, care, quests, preferences and the starter choice are stored in `%LOCALAPPDATA%\Tamagachi\care.sqlite3`. The v0.3.0 starter and progress carry over. Upgrades from v0.2.0 keep care records and ask for a starter once. Old pet stats are available when that species is selected or unlocked. Older builds do not track quest history. The local saves are excluded from Git.
+Names, care, quests, preferences and the starter choice are stored in `%LOCALAPPDATA%\Tamagachi\care.sqlite3`. Timer preferences, deadlines, widget position and recent habits are stored in the same local database. Starter and progress from v0.3.0 and v0.4.0 carry over. Upgrades from v0.2.0 keep care records and ask for a starter once. Old pet stats are available when that species is selected or unlocked. Older builds do not track quest history. The local saves are excluded from Git.
 
 ## Build on Windows
 
@@ -57,4 +77,4 @@ cargo build --release --locked
 cargo run --example package --locked
 ```
 
-The icon packager creates `dist/v0.4.0/Tamagachi.exe`. See [v0.4.0 verification](docs/v0.4.0.md), [v0.3.0 verification](docs/v0.3.0.md), [v0.2.0 checks](docs/v0.2.0.md), [original overlay](docs/phase-1.md) and the [project specification](docs/tamagotchi-codex-spec.md). Future milestones include genetics, parkour and focus reminders.
+The icon packager creates `dist/v0.5.0/Tamagachi.exe`. See [v0.5.0 verification](docs/v0.5.0.md), [v0.4.0 verification](docs/v0.4.0.md), [v0.3.0 verification](docs/v0.3.0.md), [v0.2.0 checks](docs/v0.2.0.md), [original overlay](docs/phase-1.md) and the [project specification](docs/tamagotchi-codex-spec.md). Future milestones include genetics and parkour.

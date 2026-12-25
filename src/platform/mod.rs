@@ -1,7 +1,9 @@
 //! One UI thread owns the window. State is copied across callbacks so a nested
 //! Win32 message never holds a mutable borrow through a call into user32.
+mod biome;
 mod desktop;
 mod focus;
+mod meadow;
 mod routines;
 const CLOCK: usize = 8;
 const HABITS: usize = 9;
@@ -163,6 +165,10 @@ unsafe fn layer(h: Handle) {
         SetWindowPos(h, -1, 0, 0, 0, 0, flags);
         return;
     }
+    bottom(h);
+}
+unsafe fn bottom(h: Handle) {
+    let flags = 0x13;
     SetWindowPos(h, 1, 0, 0, 0, 0, flags); // HWND_BOTTOM also clears topmost
     let host = desktop::host();
     if host != 0 {
@@ -698,6 +704,11 @@ unsafe fn command(h: Handle, id: u32) {
         fetch::stop();
     }
     match id {
+        60 => {
+            panel::close();
+            biome::toggle();
+            return;
+        }
         40..=50 => {
             focus::control(h, id);
             return;
@@ -889,6 +900,11 @@ unsafe fn build_menu(s: State) -> Handle {
         item(12, 0, "Play &fetch");
         item(13, 0, "Take a &nap");
         item(40, 0, "&Pomodoro timer");
+        item(
+            60,
+            if biome::bounds().is_some() { 8 } else { 0 },
+            "&Biome widget",
+        );
         item(50, if !s.clock.quiet { 8 } else { 0 }, "Care reminders");
         item(0, 0x800, "");
         item(24, 0, "&Care and stats");
@@ -1045,6 +1061,7 @@ unsafe extern "system" fn window(h: Handle, msg: u32, wp: usize, lp: isize) -> i
         }
         2 => {
             // WM_DESTROY
+            biome::close();
             edit(|st| st.ready = false);
             notify(h, 2);
             if s.class_icon != s.icon {
@@ -1169,6 +1186,7 @@ unsafe fn open() -> Result<Handle, &'static str> {
         ShowWindow(h, SW_SHOWNOACTIVATE);
         layer(h);
         arm(h);
+        biome::restore();
         if state().clock.active() {
             SetTimer(h, CLOCK, 1000, 0);
             focus::tick(h);

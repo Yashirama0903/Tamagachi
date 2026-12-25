@@ -475,11 +475,22 @@ impl Paper {
             self.button(
                 16,
                 319,
-                304,
+                167,
                 if s.clock.active() {
                     &clock_label
                 } else {
                     "Pomodoro timer"
+                },
+                false,
+            );
+            self.button(
+                191,
+                319,
+                129,
+                if biome::bounds().is_some() {
+                    "Hide biome"
+                } else {
+                    "Show biome"
                 },
                 false,
             );
@@ -699,7 +710,13 @@ pub fn hit(x: i32, y: i32) -> u32 {
         return 0;
     }
     if (319..355).contains(&y) && (16..320).contains(&x) {
-        return 40;
+        return if x <= 183 {
+            40
+        } else if x >= 191 {
+            60
+        } else {
+            0
+        };
     }
     if (274..311).contains(&y) {
         return match x {
@@ -712,6 +729,126 @@ pub fn hit(x: i32, y: i32) -> u32 {
         return 10 + ((x - 16) / 78) as u32;
     }
     0
+}
+pub(super) unsafe fn landscape(h: Handle, r: Rect, scene: &meadow::Scene, profile: Profile) {
+    use meadow::{H, W};
+    let w = r.right - r.left;
+    let height = r.bottom - r.top;
+    let dpi = GetDpiForWindow(h).max(96);
+    let dc = CreateCompatibleDC(0);
+    if dc == 0 {
+        return;
+    }
+    let header = Dib {
+        size: 40,
+        width: w,
+        height: -height,
+        planes: 1,
+        depth: 32,
+        rest: [0; 6],
+    };
+    let mut bits = std::ptr::null_mut::<u32>();
+    let bmp = CreateDIBSection(dc, &header, 0, &mut bits, 0, 0);
+    if bmp == 0 || bits.is_null() {
+        DeleteDC(dc);
+        return;
+    }
+    let old = SelectObject(dc, bmp);
+    SelectObject(dc, GetStockObject(18));
+    SelectObject(dc, GetStockObject(8));
+    SetBkMode(dc, 1);
+    let radius = scale(17, dpi);
+    for y in 0..height {
+        let sy = y * H / height;
+        let dy = (radius - y.min(height - y - 1)).max(0);
+        let margin = radius - ((radius * radius - dy * dy) as f64).sqrt() as i32;
+        let row = std::slice::from_raw_parts_mut(bits.add((y * w) as usize), w as usize);
+        for (i, pixel) in row.iter_mut().enumerate() {
+            let x = i as i32;
+            let edge = x.min(w - 1 - x);
+            *pixel = if edge < margin {
+                0
+            } else if edge < margin + 2 || y < 2 || y >= height - 2 {
+                0x262336
+            } else if sy >= 164 {
+                0x242439
+            } else {
+                scene.pixels[(sy * W + x * W / w) as usize]
+            };
+        }
+    }
+    let paper = Paper { dc, dpi };
+    paper.rect(11, 11, 144, 28, 14, 0x242439);
+    for x in [22, 26] {
+        for y in [20, 24, 28] {
+            paper.rect(x, y, 2, 2, 1, 0xbfb8d4)
+        }
+    }
+    paper.text(
+        34,
+        13,
+        112,
+        13,
+        0xfff3d7,
+        true,
+        true,
+        &format!("{}  ·  {}", scene.season, scene.light),
+    );
+    paper.rect(294, 11, 28, 28, 14, 0x242439);
+    paper.text(294, 11, 28, 18, 0xfff3d7, false, true, "×");
+    paper.rect(14, 260, 8, 8, 4, 0xffcf68);
+    paper.text(
+        29,
+        252,
+        102,
+        14,
+        0xfff3d7,
+        true,
+        false,
+        &names::label(profile.active),
+    );
+    paper.text(
+        132,
+        253,
+        186,
+        12,
+        0xcbf5e5,
+        true,
+        true,
+        if scene.hits.iter().flatten().count() > 1 {
+            "Tap a pet to switch    ·    Pets ›"
+        } else {
+            "Unlock friends    ·    Quests ›"
+        },
+    );
+    GdiFlush();
+    for c in std::slice::from_raw_parts_mut(bits, (w * height) as usize) {
+        if *c != 0 {
+            *c |= 0xff000000;
+        }
+    }
+    #[cfg(test)]
+    if let Ok(folder) = std::env::var("TAMAGACHI_PREVIEW") {
+        let bytes = std::slice::from_raw_parts(bits.cast::<u8>(), (w * height * 4) as usize);
+        std::fs::write(format!("{folder}/{}-{w}x{height}.raw", scene.season), bytes).unwrap();
+    }
+    UpdateLayeredWindow(
+        h,
+        0,
+        &Point {
+            x: r.left,
+            y: r.top,
+        },
+        &Point { x: w, y: height },
+        dc,
+        &Point::default(),
+        0,
+        &[0, 0, 255, 1],
+        2,
+    );
+    SelectObject(dc, old);
+    DeleteObject(bmp);
+    DeleteDC(dc);
 }
 pub unsafe fn paint(h: Handle) {
     let s = state();

@@ -118,11 +118,12 @@ impl Game {
     }
     fn follow(&mut self, p: Point, dt: f64) {
         let (x, y) = (self.x, self.y);
+        let from = self.at();
         self.x = (p.x + self.offset.x) as f64;
         self.y = (p.y + self.offset.y) as f64;
         self.bound();
         let safe = center(
-            route::safe(self.at(), self.court, self.diameter),
+            route::drag_ball(from, self.at(), self.court, self.diameter),
             self.diameter,
         );
         self.x = safe.x as f64;
@@ -510,5 +511,31 @@ fn slow_release_lands_at_different_heights_and_returns() {
         }
         assert!(collected);
         assert_eq!(returns, 1);
+    }
+}
+
+#[test]
+fn fast_drag_and_release_never_enter_icon_column() {
+    let court = Rect {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1000,
+    };
+    // A restricted shell reserves x=0..480. Even a single mouse event
+    // spanning the screen must leave the ball entirely outside it.
+    for side in [80, 120, 180] {
+        let mut g = Game::new(Point { x: 1450, y: 610 }, side, court, 120);
+        g.take(center(g.at(), g.diameter));
+        let end = Point { x: -100, y: 250 };
+        g.follow(end, 0.005);
+        assert!(g.at().x > 480);
+        g.release(end);
+        let mut rewards = 0;
+        for _ in 0..420 {
+            rewards += g.advance(0.025, 530.) as u32;
+            assert!(g.at().x > 480 && g.runner.x > 480);
+        }
+        assert_eq!(rewards, 1);
     }
 }

@@ -293,6 +293,10 @@ fn live_overlay() {
         assert_eq!(GetWindowLongW(h, -20) & 8, 0);
         click(270, 67);
         edit(|s| s.care.full = food);
+        command(h, 24);
+        click(244, 333);
+        biome::exercise();
+        assert_eq!(state().kind, Species::RedPanda);
         let last = state();
         command(h, 7);
         assert_eq!(IsWindow(h), 0);
@@ -314,6 +318,7 @@ fn live_overlay() {
         assert!(state().profile.unwrap().allowed(Species::Dragon));
         command(again, 7);
         if let Ok(folder) = std::env::var("TAMAGACHI_PREVIEW") {
+            crate::save::run::<1>(&database, "UPDATE meadow SET visible=1 WHERE id=1").unwrap();
             std::fs::copy(
                 &database,
                 std::path::Path::new(&folder).join("test-care.sqlite3"),

@@ -180,6 +180,20 @@ fn swept(map: &Map, a: Point, b: Point) -> Point {
     }
     last
 }
+pub(super) fn drag_ball(a: Point, b: Point, area: Rect, side: i32) -> Point {
+    let p = flight(a, b, area, side);
+    if p == b {
+        return p;
+    }
+    // Continue along a free edge so the ball doesn't stick to a folder.
+    let x = flight(p, Point { x: b.x, y: p.y }, area, side);
+    let y = flight(p, Point { x: p.x, y: b.y }, area, side);
+    if distance(x, b) < distance(y, b) {
+        x
+    } else {
+        y
+    }
+}
 pub(super) fn flight(a: Point, b: Point, area: Rect, side: i32) -> Point {
     let (_, icons) = desktop::snapshot(area);
     let map = Map::new(area, side, &icons);
