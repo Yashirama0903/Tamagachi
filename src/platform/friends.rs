@@ -1,5 +1,6 @@
 //! Secondary pets are desktop windows, not additional profiles. Only the
 //! selected pet owns the care panel, fetch route, timer and quest actions.
+pub(super) mod social;
 use super::*;
 use crate::save::{path, run};
 
@@ -13,6 +14,7 @@ struct Friend {
     turn: u32,
     hold: Option<Grab>,
     step: Point,
+    visit: Option<behavior::Visit>,
 }
 
 thread_local! {
@@ -28,6 +30,10 @@ fn put(k: Species, v: Option<Friend>) {
     let mut pets = all();
     pets[k as usize] = v;
     PETS.with(|c| c.set(pets));
+}
+#[cfg(test)]
+pub(super) fn count_friends() -> usize {
+    all().iter().flatten().count()
 }
 pub(super) fn any() -> bool {
     all().iter().any(Option::is_some)
@@ -117,7 +123,7 @@ unsafe fn layer_friend(h: Handle) {
         bottom(h)
     }
 }
-unsafe fn separated(at: Point, side: i32, except: Handle) -> bool {
+pub(super) unsafe fn separated(at: Point, side: i32, except: Handle) -> bool {
     let clear = |h, sz: i32| {
         let p = pos(h);
         let margin = side.min(sz) / 5;
@@ -126,13 +132,14 @@ unsafe fn separated(at: Point, side: i32, except: Handle) -> bool {
             || at.y + side - margin <= p.y
             || p.y + sz - margin <= at.y
     };
-    clear(state().owner, state().side)
+    (state().owner == except || clear(state().owner, state().side))
         && all()
             .iter()
             .flatten()
             .all(|f| f.h == except || clear(f.h, f.side))
 }
 unsafe fn settle(mut f: Friend, at: Point, write: bool) {
+    social::cancel();
     let work = monitor(at).work;
     f.side = scale(SIZES[state().size], GetDpiForWindow(f.h).max(96));
     let mut place = route::safe(origin(at, f.side), work, f.side);
@@ -163,6 +170,7 @@ unsafe fn settle(mut f: Friend, at: Point, write: bool) {
             }
         }
     }
+    f.visit = None;
     f.pose = Pose::Idle;
     f.hold = None;
     put(f.kind, Some(f));
@@ -171,10 +179,15 @@ unsafe fn settle(mut f: Friend, at: Point, write: bool) {
         ShowWindow(f.h, SW_SHOWNOACTIVATE);
     }
     layer_friend(f.h);
-    SetTimer(f.h, ANIMATE, 1200 + f.kind as u32 * 170, 0);
+    if state().paused || state().hidden {
+        KillTimer(f.h, ANIMATE);
+    } else {
+        SetTimer(f.h, ANIMATE, 1200 + f.kind as u32 * 170, 0);
+    }
     if write {
         save(f.kind, Some(center(place, f.side)))
     }
+    social::changed();
 }
 unsafe fn place(k: Species, point: Point, write: bool) {
     let s = state();
@@ -206,6 +219,7 @@ unsafe fn place(k: Species, point: Point, write: bool) {
     }
 }
 pub(super) unsafe fn pull(k: Species, point: Point) {
+    social::cancel();
     if state().hidden {
         show(state().owner, true)
     }
@@ -237,12 +251,14 @@ pub(super) unsafe fn restore() {
     }
 }
 unsafe fn remove(k: Species, forget: bool) {
+    social::cancel();
     if let Some(f) = get(k) {
         put(k, None);
         if forget {
             save(k, None)
         }
         DestroyWindow(f.h);
+        social::changed();
     }
 }
 pub(super) unsafe fn clear(forget: bool) {
@@ -251,6 +267,7 @@ pub(super) unsafe fn clear(forget: bool) {
     }
 }
 pub(super) unsafe fn sync() {
+    social::cancel();
     for f in all().into_iter().flatten() {
         if state().hidden {
             KillTimer(f.h, ANIMATE);
@@ -260,9 +277,11 @@ pub(super) unsafe fn sync() {
             settle(f, center(pos(f.h), f.side), false)
         }
     }
+    social::changed();
 }
 // Selecting a friend trades the two windows' roles, keeping both pets present.
 pub(super) unsafe fn selected(previous: Species, kind: Species) {
+    social::cancel();
     let Some(mut f) = get(kind) else { return };
     let owner = state().owner;
     let here = center(pos(owner), state().side);
@@ -283,10 +302,10 @@ pub(super) unsafe fn selected(previous: Species, kind: Species) {
 }
 unsafe fn tick(mut f: Friend) {
     let s = state();
-    if s.hidden || f.hold.is_some() {
+    if s.hidden || s.paused || f.hold.is_some() {
         return;
     }
-    if s.paused || s.clock.active() || fullscreen(f.h) {
+    if s.clock.active() || fullscreen(f.h) {
         SetTimer(f.h, ANIMATE, 1800, 0);
         return;
     }
@@ -295,9 +314,28 @@ unsafe fn tick(mut f: Friend) {
     let work = monitor(mid).work;
     let mut at = route::safe(cur, work, f.side);
     let (next, delay) = match f.pose {
+        Pose::Act(a, i, r) if i < 15 => (Pose::Act(a, i + 1, r), a.delay()),
+        Pose::Hungry(i) if i < 4 => (Pose::Hungry(i + 1), 320),
+        Pose::Nap(i) if i < 7 => (Pose::Nap(i + 1), 420),
+        Pose::Wag(i) if i < 7 => (Pose::Wag(i + 1), 128),
+        Pose::Bounce(i) if i < 9 => (Pose::Bounce(i + 1), 86),
+        Pose::Trot(i, _) if !social::playing() && !s.stay && f.visit.is_some() => {
+            let (p, gait) = f.visit.unwrap().step(at, f.side, work, cursor(), i, f.h);
+            at = p;
+            (
+                gait,
+                match gait {
+                    Pose::Act(a, ..) => a.delay(),
+                    _ => 92,
+                },
+            )
+        }
         Pose::Groom(g, i) if i < 15 => (Pose::Groom(g, i + 1), 130),
         Pose::Trot(i, _)
-            if !s.stay && i < 20 && route::distance(mid, cursor()) > f.side as f64 * 0.65 =>
+            if !social::playing()
+                && !s.stay
+                && i < 20
+                && route::distance(mid, cursor()) > f.side as f64 * 0.65 =>
         {
             // Swept moves leave the main pet's own A* or fetch route intact.
             let target = Point {
@@ -315,9 +353,21 @@ unsafe fn tick(mut f: Friend) {
         Pose::Idle => {
             let n = f.turn;
             f.turn = f.turn.wrapping_add(1);
-            match n % 4 {
-                0 | 2 => (f.kind.groom(n / 2, 0), 130),
-                1 if !s.stay => {
+            match behavior::idle(f.kind, n, at, f.side, !s.stay && !s.panel_open) {
+                behavior::Choice::Stay(p) => (
+                    p,
+                    match p {
+                        Pose::Act(a, ..) => a.delay(),
+                        Pose::Nap(_) => 420,
+                        Pose::Hungry(_) => 320,
+                        _ => 130,
+                    },
+                ),
+                behavior::Choice::Go(v) => {
+                    f.visit = Some(v);
+                    (Pose::Trot(0, false), 92)
+                }
+                behavior::Choice::Walk => {
                     let (dx, dy) = [
                         (2, 1),
                         (-1, -2),
@@ -335,11 +385,13 @@ unsafe fn tick(mut f: Friend) {
                     };
                     (Pose::Trot(0, dx > 0), 88)
                 }
-                _ => (Pose::Blink, 145),
             }
         }
         _ => (Pose::Idle, 1800 + f.kind as u32 * 125),
     };
+    if !matches!(next, Pose::Trot(..)) {
+        f.visit = None;
+    }
     f.pose = next;
     f.sparkle = (f.sparkle + 1) % 6;
     put(f.kind, Some(f));
@@ -381,6 +433,9 @@ unsafe extern "system" fn proc(h: Handle, msg: u32, wp: usize, lp: isize) -> isi
     };
     match msg {
         DOWN => {
+            social::cancel();
+            f.pose = Pose::Idle;
+            f.visit = None;
             let p = cursor();
             let at = pos(h);
             f.hold = Some(Grab {
@@ -417,7 +472,7 @@ unsafe extern "system" fn proc(h: Handle, msg: u32, wp: usize, lp: isize) -> isi
             KillTimer(h, DRAG);
             settle(f, center(pos(h), f.side), false)
         }
-        WM_TIMER if wp == ANIMATE => tick(f),
+        WM_TIMER if wp == ANIMATE && !social::paired(h) => tick(f),
         RIGHT_UP | 0x10 => remove(f.kind, true),
         0x7e | 0x1a => settle(f, center(pos(h), f.side), false),
         _ => return DefWindowProcW(h, msg, wp, lp),
@@ -488,6 +543,7 @@ pub(super) unsafe fn exercise(at: Point) {
     assert_eq!(saved(k), None);
     pull(k, at);
     assert!(saved(k).is_some());
+    social::exercise();
     let original = state().profile.unwrap();
     let mut p = original;
     p.best = 7;

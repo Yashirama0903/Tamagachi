@@ -290,6 +290,7 @@ unsafe fn end_pull(pt: Option<Point>) {
     }
 }
 unsafe fn begin(h: Handle, r: Rect, p: Point, edges: u8) {
+    social::cancel();
     let anchor = Point {
         x: r.left + p.x,
         y: r.top + p.y,

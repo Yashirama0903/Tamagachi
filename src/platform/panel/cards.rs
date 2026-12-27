@@ -336,7 +336,7 @@ impl Paper {
         let hint = if s.save_error {
             "Save unavailable · session only"
         } else if s.note.is_empty() {
-            s.care.hint()
+            behavior::hint(s.kind, s.care)
         } else {
             s.note
         };

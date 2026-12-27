@@ -1,0 +1,481 @@
+//! One rendezvous at a time. Participants share a clock so their paws
+//! meet on the same frame. Other pets keep their own quiet idle animations.
+use super::*;
+
+#[derive(Debug, Copy, Clone, PartialEq)]
+pub(in crate::platform) enum Activity {
+    Chase,
+    Play,
+    Cuddle,
+    Sleep,
+}
+use Activity::*;
+pub(in crate::platform) const ACTIVITIES: [Activity; 4] = [Chase, Play, Cuddle, Sleep];
+#[derive(Clone, Copy)]
+struct Actor {
+    h: Handle,
+    kind: Species,
+    at: Point,
+}
+struct Duo {
+    actors: [Actor; 2],
+    side: i32,
+    work: Rect,
+    version: u64,
+    path: Vec<Point>,
+    activity: Activity,
+    beat: u8,
+    // Signed horizontal excursion; the leader starts before the follower.
+    lane: i32,
+    automatic: bool,
+}
+thread_local! {
+    static DUO: std::cell::RefCell<Option<Duo>>=const{std::cell::RefCell::new(None)};
+    static ROUND: Cell<usize>=const{Cell::new(0)};
+}
+pub(in crate::platform) fn playing() -> bool {
+    DUO.with(|d| d.borrow().is_some())
+}
+pub(in crate::platform) fn paired(h: Handle) -> bool {
+    DUO.with(|d| {
+        d.borrow()
+            .as_ref()
+            .is_some_and(|p| p.actors.iter().any(|a| a.h == h))
+    })
+}
+unsafe fn schedule(ms: u32) {
+    let s = state();
+    if !s.ready {
+        return;
+    }
+    if any() && !s.paused && !s.hidden && !s.stay {
+        SetTimer(s.owner, SOCIAL, ms, 0);
+    } else {
+        KillTimer(s.owner, SOCIAL);
+    }
+}
+pub(in crate::platform) unsafe fn changed() {
+    cancel();
+    schedule(8500)
+}
+unsafe fn paint(a: Actor, at: Point, pose: Pose, beat: u8) {
+    let s = state();
+    if s.owner == a.h {
+        if s.kind != a.kind {
+            return;
+        }
+        edit(|v| {
+            v.visit = None;
+            v.sparkle = beat % 6
+        });
+        draw(a.h, at, s.side, pose);
+    } else if let Some(mut f) = get(a.kind).filter(|f| f.h == a.h && f.hold.is_none()) {
+        f.visit = None;
+        f.pose = pose;
+        f.sparkle = beat % 6;
+        put(f.kind, Some(f));
+        drawing::present_as(f.h, f.side, pose, at, f.kind, f.sparkle);
+    }
+}
+unsafe fn finish(d: Duo) {
+    let s = state();
+    for a in d.actors {
+        if a.h == s.owner {
+            if s.kind == a.kind
+                && s.grab.is_none()
+                && s.game.is_none()
+                && !s.clock.active()
+                && s.page != Page::Alarm
+            {
+                pose(a.h, Pose::Idle);
+            }
+        } else if let Some(f) = get(a.kind).filter(|f| f.h == a.h && f.hold.is_none()) {
+            paint(a, pos(a.h), Pose::Idle, 0);
+            SetTimer(f.h, ANIMATE, 1700, 0);
+        }
+    }
+    schedule(17500);
+}
+pub(in crate::platform) unsafe fn cancel() {
+    if let Some(d) = DUO.with(|v| v.take()) {
+        finish(d)
+    }
+}
+pub(in crate::platform) fn available(s: State) -> bool {
+    s.ready
+        && s.profile.is_some()
+        && !s.hidden
+        && !s.paused
+        && !s.stay
+        && s.game.is_none()
+        && s.grab.is_none()
+        && !s.clock.active()
+        && s.page != Page::Alarm
+        && !s.modal
+}
+fn activity(a: Species, b: Species, n: usize) -> Activity {
+    let mut favorites = [0; 2];
+    for (j, k) in [a, b].into_iter().enumerate() {
+        let c = behavior::care(k);
+        if c.energy < 20 {
+            return Sleep;
+        }
+        if c.mood < 30 || c.full < 15 {
+            return Cuddle;
+        }
+        favorites[j] = routines::memory(k).favorite;
+    }
+    if n % 3 == 0 {
+        if favorites.contains(&13) {
+            return Sleep;
+        }
+        if favorites.contains(&14) {
+            return Cuddle;
+        }
+        if favorites.contains(&12) {
+            return Chase;
+        }
+    }
+    ACTIVITIES[(n + a as usize + b as usize) % 4]
+}
+fn shifted(p: Point, x: i32) -> Point {
+    Point { x: p.x + x, ..p }
+}
+fn displacement(lane: i32, beat: u8, leader: bool) -> i32 {
+    // Three beats of lag on both legs. Both finish exactly where they began.
+    let t = beat as i32;
+    let out = (t - if leader { 0 } else { 3 }).clamp(0, 14);
+    let back = (t - if leader { 21 } else { 18 }).clamp(0, 14);
+    lane * (out - back) / 14
+}
+impl Duo {
+    fn poses(&self) -> [(Point, Pose); 2] {
+        let i = self.beat;
+        let [a, b] = self.actors;
+        let right = a.at.x < b.at.x;
+        std::array::from_fn(|idx| {
+            let face = right ^ (idx == 1);
+            let mut at = self.actors[idx].at;
+            let p = match self.activity {
+                Cuddle => Pose::Act(Trick::Nuzzle, i % 16, face),
+                Play => Pose::Act(Trick::HighFive, i % 16, face),
+                Sleep => Pose::Act(Trick::Doze, (i + idx as u8 * 2) % 16, face),
+                Chase => {
+                    let lead = face != (self.lane > 0);
+                    let offset = displacement(self.lane, i, lead);
+                    at = shifted(at, offset);
+                    if i >= 35 {
+                        Pose::Act(Trick::HighFive, i - 35, face)
+                    } else if offset == displacement(self.lane, i + 1, lead) {
+                        Pose::Wag(i)
+                    } else {
+                        Pose::Trot(i, (self.lane > 0) ^ (i >= 18))
+                    }
+                }
+            };
+            (at, p)
+        })
+    }
+    fn duration(&self) -> (u8, u32) {
+        match self.activity {
+            Chase => (51, 74),
+            Play => (32, 96),
+            Cuddle => (32, 124),
+            Sleep => (32, 230),
+        }
+    }
+}
+
+// Prefer a nearby companion. Rotate the initiator so a third pet can join
+// on the next round. Only the mover travels to the meeting place.
+unsafe fn plan(request: Option<Activity>, n: usize) -> Option<Duo> {
+    let s = state();
+    let mut group = vec![Actor {
+        h: s.owner,
+        kind: s.kind,
+        at: pos(s.owner),
+    }];
+    for f in all().into_iter().flatten() {
+        if f.hold.is_some() {
+            return None;
+        }
+        if f.side == s.side {
+            group.push(Actor {
+                h: f.h,
+                kind: f.kind,
+                at: pos(f.h),
+            })
+        }
+    }
+    if group.len() < 2 {
+        return None;
+    }
+    let auto = request.is_none();
+    if auto {
+        let len = group.len();
+        group.rotate_left(n % len);
+    }
+    let anchor = group[0];
+    let side = s.side;
+    let work = monitor(center(anchor.at, side)).work;
+    let mut others = group[1..].to_vec();
+    others.sort_by_key(|a| route::distance(a.at, anchor.at) as i32);
+    let gap = side - side / 5;
+    for visitor in others {
+        if monitor(center(visitor.at, side)).work != work {
+            continue;
+        }
+        let activity = request.unwrap_or_else(|| activity(anchor.kind, visitor.kind, n));
+        let dir = if visitor.at.x >= anchor.at.x { 1 } else { -1 };
+        let mut blocks = Vec::new();
+        for a in group.iter().filter(|a| a.h != visitor.h && a.h != anchor.h) {
+            let pad = side / 6;
+            blocks.push(Rect {
+                left: a.at.x + pad,
+                top: a.at.y + pad,
+                right: a.at.x + side - pad,
+                bottom: a.at.y + side - pad,
+            });
+        }
+        for sign in [dir, -dir] {
+            let dest = shifted(anchor.at, gap * sign);
+            let Some((path, lane, version)) = route::meeting(
+                visitor.at,
+                dest,
+                anchor.at,
+                work,
+                side,
+                &blocks,
+                activity == Chase,
+            ) else {
+                continue;
+            };
+            return Some(Duo {
+                actors: [visitor, anchor],
+                path,
+                side,
+                work,
+                activity,
+                lane,
+                version,
+                beat: 0,
+                automatic: auto,
+            });
+        }
+    }
+    None
+}
+pub(in crate::platform) unsafe fn start(request: Option<Activity>) -> bool {
+    let s = state();
+    if !available(s) || s.panel_open || !any() || playing() {
+        return false;
+    }
+    if request.is_none()
+        && (fullscreen(s.owner)
+            || s.rest_until.is_some_and(|t| t > std::time::Instant::now())
+            || matches!(
+                s.pose,
+                Pose::Eat(..) | Pose::Rub(..) | Pose::Nap(_) | Pose::Act(..)
+            ))
+    {
+        return false;
+    }
+    let n = ROUND.with(Cell::get);
+    let Some(d) = plan(request, n) else {
+        // A blocked initiator should not keep other pairs from playing.
+        if request.is_none() {
+            ROUND.with(|v| v.set(n.wrapping_add(1)))
+        }
+        return false;
+    };
+    for a in d.actors {
+        KillTimer(a.h, ANIMATE);
+    }
+    ROUND.with(|v| v.set(n.wrapping_add(1)));
+    DUO.with(|v| v.replace(Some(d)));
+    schedule(74);
+    true
+}
+pub(in crate::platform) unsafe fn tick() {
+    let Some(mut d) = DUO.with(|v| v.take()) else {
+        if !start(None) {
+            schedule(6500)
+        }
+        return;
+    };
+    let s = state();
+    let [visitor, host] = d.actors;
+    if !available(s)
+        || s.panel_open
+        || d.version != desktop::version()
+        || d.side != s.side
+        || (d.automatic
+            && (fullscreen(host.h)
+                || d.actors.iter().any(|a| {
+                    route::distance(center(pos(a.h), d.side), cursor()) < d.side as f64 * 0.53
+                })))
+    {
+        finish(d);
+        return;
+    }
+    let delay = if let Some(&target) = d.path.last() {
+        let old = pos(visitor.h);
+        let next = behavior::toward(old, target, (d.side / 6).max(6));
+        if !route::clear(old, next, d.work, d.side) {
+            finish(d);
+            return;
+        }
+        if target == next {
+            d.path.pop();
+        }
+        paint(visitor, next, Pose::Trot(d.beat, next.x > old.x), d.beat);
+        if d.beat % 4 == 0 {
+            paint(host, host.at, Pose::Wag(d.beat / 4), d.beat)
+        }
+        d.beat = d.beat.wrapping_add(1);
+        if d.path.is_empty() {
+            d.actors[0].at = next;
+            d.beat = 0
+        }
+        68
+    } else {
+        let (duration, delay) = d.duration();
+        if d.beat >= duration {
+            finish(d);
+            return;
+        }
+        for (a, (p, pose)) in d.actors.into_iter().zip(d.poses()) {
+            paint(a, p, pose, d.beat);
+        }
+        d.beat += 1;
+        delay
+    };
+    DUO.with(|v| v.replace(Some(d)));
+    schedule(delay);
+}
+
+#[test]
+fn chase_keeps_space_and_swaps_leaders() {
+    for lane in [-300, 300] {
+        let mut stretched = false;
+        for t in 0..=35 {
+            let lead = displacement(lane, t, true);
+            let follow = displacement(lane, t, false);
+            assert!((lead - follow) * lane >= 0);
+            if lead != follow {
+                stretched = true
+            }
+            if t == 35 {
+                assert_eq!((lead, follow), (0, 0))
+            }
+        }
+        assert!(stretched);
+    }
+}
+#[test]
+fn quiet_modes_block_social_motion() {
+    let mut s = State {
+        ready: true,
+        profile: Some(Profile::new(Species::Dog, Care::default())),
+        ..State::default()
+    };
+    assert!(available(s));
+    for k in 0..6 {
+        let mut b = s;
+        match k {
+            0 => b.stay = true,
+            1 => b.hidden = true,
+            2 => b.paused = true,
+            3 => b.modal = true,
+            4 => b.page = Page::Alarm,
+            _ => b.grab = Some(Grab::default()),
+        }
+        assert!(!available(b))
+    }
+    s.clock.paused = 5;
+    assert!(!available(s));
+}
+
+#[cfg(test)]
+pub(super) unsafe fn exercise() {
+    let owner = state().owner;
+    let other = get(Species::Dragon).unwrap().h;
+    panel::close();
+    let s = state();
+    assert!(available(s));
+    let side = s.side;
+    let area = monitor(pos(owner)).work;
+    let at = (area.top..area.bottom)
+        .step_by(24)
+        .find_map(|y| {
+            (area.left..area.right)
+                .step_by(24)
+                .map(|x| Point { x, y })
+                .find(|&p| route::clear(p, shifted(p, side * 2), area, side))
+        })
+        .expect("room for two pets");
+    SetWindowPos(owner, 0, at.x, at.y, 0, 0, MOVE_ONLY);
+    SetWindowPos(other, 0, at.x + side * 2, at.y, 0, 0, MOVE_ONLY);
+    for (i, trick) in Trick::SOLO.into_iter().enumerate() {
+        command(owner, 80 + i as u32);
+        for frame in 0..16 {
+            assert_eq!(state().pose, Pose::Act(trick, frame, false));
+            window(owner, WM_TIMER, ANIMATE, 0);
+        }
+        assert_eq!(state().pose, Pose::Idle);
+    }
+    for (i, trick) in [Trick::HighFive, Trick::HighFive, Trick::Nuzzle, Trick::Doze]
+        .into_iter()
+        .enumerate()
+    {
+        command(owner, 70 + i as u32);
+        assert!(paired(owner) && paired(other), "pair {i}");
+        let mut matched = false;
+        let mut chased = false;
+        for _ in 0..120 {
+            window(owner, WM_TIMER, SOCIAL, 0);
+            if !playing() {
+                break;
+            }
+            let a = pos(owner);
+            let b = pos(other);
+            assert!(b.x - a.x >= side - side / 5);
+            assert!(route::clear(a, a, area, side) && route::clear(b, b, area, side));
+            chased |= a != at;
+            if let (Pose::Act(a, _, true), Pose::Act(b, _, false)) =
+                (state().pose, get(Species::Dragon).unwrap().pose)
+            {
+                matched |= a == trick && b == trick;
+            }
+        }
+        assert!(matched && !playing(), "finished activity {i}");
+        assert_eq!(chased, i == 0);
+        assert_eq!(state().pose, Pose::Idle);
+    }
+    // Companions can interrupt a nap too, without losing the selected pet.
+    command(owner, 73);
+    tick();
+    tick();
+    assert!(paired(other));
+    super::proc(other, DOWN, 0, 0);
+    assert!(!playing() && get(Species::Dragon).unwrap().hold.is_some());
+    super::proc(other, 0x1f, 0, 0);
+    assert!(get(Species::Dragon).unwrap().hold.is_none());
+    assert_eq!(state().profile, s.profile);
+    assert_eq!(state().care, s.care);
+    command(owner, 72);
+    tick();
+    assert!(playing());
+    command(owner, 2);
+    assert!(!playing() && state().paused);
+    assert!(!start(None));
+    command(owner, 2);
+    command(owner, 71);
+    assert!(playing());
+    let pt = center(pos(owner), side);
+    grab(owner, pt);
+    assert!(!playing());
+    drag_to(owner, shifted(pt, -20));
+    drop_pet(owner);
+    assert_eq!(get(Species::Dragon).unwrap().pose, Pose::Idle);
+}

@@ -70,9 +70,10 @@ fn live_overlay() {
         assert_eq!(state().profile.unwrap().main, Species::RedPanda);
         click(304, 23);
         let popup = build_menu(state());
-        for id in [10, 11, 12, 13, 24, 25] {
+        for id in [10, 11, 12, 13, 24, 25, 80, 81, 82, 83, 84] {
             assert_eq!(GetMenuState(popup, id, 0), 0);
         }
+        assert_eq!(GetMenuState(popup, 70, 0), u32::MAX);
         DestroyMenu(popup);
         let initial = pos(h);
         let front = CreateWindowExW(
@@ -505,4 +506,101 @@ fn perf_bench() {
     println!("BENCH swept_2000_ms={swept_ms:.2}");
     println!("BENCH sqlite_200_ms={sqlite_ms:.2}");
     println!("BENCH sink={sink}");
+}
+
+// Run by itself in release mode. The real message pump includes rendering,
+// desktop polling, pet selection and pair timers. Use the test-only save path.
+#[test]
+#[ignore = "30-second six-pet measurement on an interactive Windows desktop"]
+fn six_pet_session() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> Handle;
+        fn GetProcessTimes(
+            h: Handle,
+            created: *mut u64,
+            exit: *mut u64,
+            kernel: *mut u64,
+            user: *mut u64,
+        ) -> i32;
+        fn K32GetProcessMemoryInfo(h: Handle, info: *mut Counters, size: u32) -> i32;
+    }
+    #[repr(C)]
+    struct Counters {
+        size: u32,
+        faults: u32,
+        peak_working_set: usize,
+        working_set: usize,
+        pools_and_pagefile: [usize; 6],
+    }
+    unsafe fn cpu() -> f64 {
+        let (mut a, mut b, mut k, mut u) = (0, 0, 0, 0);
+        assert_ne!(
+            GetProcessTimes(GetCurrentProcess(), &mut a, &mut b, &mut k, &mut u),
+            0
+        );
+        (k + u) as f64 / 10_000_000.0
+    }
+    unsafe {
+        SetProcessDpiAwarenessContext(-4);
+        let database = crate::save::path().unwrap();
+        assert!(!database.exists());
+        let c = Care::default();
+        let mut p = Profile::new(Species::RedPanda, c);
+        p.best = 7;
+        p.catches = 5;
+        p.strokes = 12;
+        p.meals = 10;
+        p.bond = 90;
+        crate::save::store(&database, p, c).unwrap();
+        desktop::start();
+        let h = open().unwrap();
+        let r = monitor(pos(h)).work;
+        let side = state().side;
+        for (i, k) in Species::ALL.into_iter().enumerate() {
+            let pt = Point {
+                x: r.left + (r.right - r.left) / 3 + (i as i32 % 3) * side * 2,
+                y: r.top + side * (1 + i as i32 / 3 * 2),
+            };
+            if k == p.main {
+                SetWindowPos(h, 0, pt.x, pt.y, 0, 0, MOVE_ONLY);
+            } else {
+                friends::pull(k, pt)
+            }
+        }
+        assert_eq!(friends::count_friends(), 5);
+        let start = std::time::Instant::now();
+        let first = cpu();
+        assert_ne!(SetTimer(h, 901, 30000, 0), 0);
+        let mut m: Message = zeroed();
+        let (mut frames, mut together) = (0, 0);
+        while GetMessageW(&mut m, 0, 0, 0) > 0 {
+            if m.msg == WM_TIMER {
+                if m.wp == 901 {
+                    break;
+                }
+                if m.wp == ANIMATE {
+                    frames += 1
+                }
+                if m.wp == SOCIAL && social::playing() {
+                    together += 1
+                }
+            }
+            TranslateMessage(&m);
+            DispatchMessageW(&m);
+        }
+        let seconds = start.elapsed().as_secs_f64();
+        let usage = 100. * (cpu() - first) / seconds;
+        let mut ram: Counters = zeroed();
+        ram.size = std::mem::size_of::<Counters>() as u32;
+        assert_ne!(
+            K32GetProcessMemoryInfo(GetCurrentProcess(), &mut ram, ram.size),
+            0
+        );
+        println!("{seconds:.2}s, {frames} animation ticks, {together} paired ticks. CPU {usage:.2}% of one logical core. Working set {:.2} MiB, peak {:.2} MiB.",ram.working_set as f64/1048576.,ram.peak_working_set as f64/1048576.);
+        assert_eq!(friends::count_friends(), 5);
+        command(h, 7);
+        std::fs::remove_file(database).unwrap();
+        assert!(seconds >= 29.9 && frames > 0);
+    }
 }

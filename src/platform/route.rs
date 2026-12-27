@@ -469,6 +469,79 @@ fn hard_throw_cannot_jump_a_desktop_shortcut() {
         assert!(distance(a, end) > 400.);
     }
 }
+pub(super) fn clear(a: Point, b: Point, work: Rect, side: i32) -> bool {
+    clamp(b, work, side) == b && with_map(work, side, |_, map| map.visible(a, b))
+}
+// Validate the entire chase lane before either window starts moving.
+// The host is an obstacle on approach, then moves in sync with the visitor.
+pub(super) fn meeting(
+    at: Point,
+    dest: Point,
+    anchor: Point,
+    work: Rect,
+    side: i32,
+    extra: &[Rect],
+    chase: bool,
+) -> Option<(Vec<Point>, i32, u64)> {
+    let (version, mut obstacles) = desktop::snapshot(work);
+    obstacles.extend_from_slice(extra);
+    let map = Map::new(work, side, &obstacles);
+    if [dest, anchor]
+        .iter()
+        .any(|&p| clamp(p, work, side) != p || !map.visible(p, p))
+    {
+        return None;
+    }
+    let lane = if chase { map.lane(dest, anchor)? } else { 0 };
+    // The transparent margins may touch at the final, nose-to-nose pose.
+    let pad = side - (dest.x - anchor.x).abs() + 7;
+    obstacles.push(Rect {
+        left: anchor.x + pad,
+        right: anchor.x + side - pad,
+        top: anchor.y + pad,
+        bottom: anchor.y + side - pad,
+    });
+    let (home, path) = Map::new(work, side, &obstacles).path(at, dest);
+    (home == at && path.first() == Some(&dest)).then_some((path, lane, version))
+}
+impl Map {
+    fn lane(&self, a: Point, b: Point) -> Option<i32> {
+        [3 * self.side, 2 * self.side, self.side, self.side / 2]
+            .into_iter()
+            .flat_map(|d| [d, -d])
+            .find(|&dx| {
+                [a, b].into_iter().all(|p| {
+                    let end = Point { x: p.x + dx, ..p };
+                    clamp(end, self.area, self.side) == end && self.visible(p, end)
+                })
+            })
+    }
+}
+#[test]
+fn chase_lane_respects_both_sprites_and_obstacles() {
+    let area = Rect {
+        left: 0,
+        right: 800,
+        top: 0,
+        bottom: 300,
+    };
+    let a = Point { x: 230, y: 20 };
+    let b = Point { x: 310, y: 20 };
+    let right = Rect {
+        left: 430,
+        right: 470,
+        top: 20,
+        bottom: 50,
+    };
+    let left = Rect {
+        left: 180,
+        right: 210,
+        ..right
+    };
+    assert_eq!(Map::new(area, 100, &[]).lane(a, b), Some(300));
+    assert_eq!(Map::new(area, 100, &[right]).lane(a, b), Some(-200));
+    assert_eq!(Map::new(area, 100, &[right, left]).lane(a, b), None);
+}
 pub(super) fn safe(at: Point, area: Rect, side: i32) -> Point {
     with_map(area, side, |_, map| {
         let p = clamp(at, area, side);

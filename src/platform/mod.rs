@@ -1,9 +1,12 @@
 //! One UI thread owns the window. State is copied across callbacks so a nested
 //! Win32 message never holds a mutable borrow through a call into user32.
+mod behavior;
 mod biome;
 mod desktop;
 mod focus;
 mod friends;
+use friends::social;
+const SOCIAL: usize = 10;
 mod meadow;
 mod routines;
 const CLOCK: usize = 8;
@@ -28,7 +31,7 @@ const DISMISS: usize = 7;
 const REFRESH: usize = 5;
 mod ffi;
 use crate::progress::{self, PoseKind, Profile};
-use crate::sprite::{Pose, Species};
+use crate::sprite::{Pose, Species, Trick};
 use ffi::*;
 use std::{
     cell::Cell,
@@ -83,6 +86,7 @@ struct State {
     rest_until: Option<std::time::Instant>,
     note: &'static str,
     cycle: u32,
+    visit: Option<behavior::Visit>,
     stay: bool,
     walk: u32,
     stroke: Option<(Point, std::time::Instant)>,
@@ -210,6 +214,7 @@ unsafe fn arm(h: Handle) {
         return;
     }
     let delay = match s.pose {
+        Pose::Act(a, ..) => a.delay(),
         Pose::Climb(_) => 45,
         Pose::Blink => 145,
         Pose::Happy => 850,
@@ -253,6 +258,9 @@ unsafe fn draw(h: Handle, p: Point, side: i32, pose: Pose) -> bool {
 }
 unsafe fn pose(h: Handle, pose: Pose) {
     let s = state();
+    if !matches!(pose, Pose::Trot(..)) && s.visit.is_some() {
+        edit(|st| st.visit = None);
+    }
     if pose != s.pose {
         draw(h, pos(h), s.side, pose);
     }
@@ -278,6 +286,7 @@ unsafe fn reposition(h: Handle, reset: bool, dpi: u32) {
     panel::paint(h);
 }
 unsafe fn grab(h: Handle, p: Point) {
+    social::cancel();
     if state().page == Page::Alarm {
         if !state().panel_open {
             focus::reveal(h);
@@ -385,6 +394,7 @@ fn store_care() {
     edit(|s| s.save_error = failed)
 }
 unsafe fn choose(h: Handle, kind: Species) {
+    social::cancel();
     let old = state();
     if old.profile.is_some_and(|p| !p.allowed(kind)) {
         return;
@@ -417,6 +427,7 @@ unsafe fn choose(h: Handle, kind: Species) {
         s.detail = None;
         s.note = "";
         s.cycle = 0;
+        s.visit = None;
         s.distance = 0;
         s.stroke = None;
         s.last_rub = None;
@@ -460,6 +471,7 @@ unsafe fn choose(h: Handle, kind: Species) {
     panel::paint(h);
 }
 unsafe fn act(h: Handle, action: Action) {
+    social::cancel();
     if state().hidden {
         show(h, true)
     }
@@ -536,6 +548,7 @@ unsafe fn rub(h: Handle, lp: isize) {
     }
 }
 unsafe fn roam(h: Handle) -> Pose {
+    edit(|s| s.visit = None);
     let s = state();
     let at = pos(h);
     let area = monitor(center(at, s.side)).work;
@@ -585,6 +598,7 @@ unsafe fn animate(h: Handle) {
         edit(|s| s.sparkle = s.sparkle.wrapping_add(1) % 6);
     }
     let next = match s.pose {
+        Pose::Act(a, i, r) if i < 15 => Pose::Act(a, i + 1, r),
         Pose::Eat(i, t) if i < 7 => Pose::Eat(i + 1, t),
         Pose::Eat(..) => Pose::Happy,
         Pose::Groom(g, i) if i < 15 => Pose::Groom(g, i + 1),
@@ -593,19 +607,25 @@ unsafe fn animate(h: Handle) {
         Pose::Wag(i) if i < 7 => Pose::Wag(i + 1),
         Pose::Hungry(i) if i < 4 => Pose::Hungry(i + 1),
         Pose::Bounce(i) if i < 9 => Pose::Bounce(i + 1),
-        Pose::Trot(i, right) if !s.panel_open && !s.stay => {
+        Pose::Trot(i, right) if !social::playing() && !s.panel_open && !s.stay => {
             let at = pos(h);
             let pt = cursor();
             let mid = center(at, s.side);
             if (pt.x - mid.x).abs() < s.side / 2 + 6 && (pt.y - mid.y).abs() < s.side / 2 + 6 {
                 Pose::Idle
+            } else if let Some(v) = s.visit {
+                let (p, gait) = v.step(at, s.side, monitor(mid).work, pt, i, h);
+                draw(h, p, s.side, gait);
+                gait
             } else if route::changed() {
                 roam(h)
             } else {
                 let stride = scale(progress::nature(s.kind).pace + 3, GetDpiForWindow(h));
                 let (p, done) = route::next(at, stride as f64, s.side);
                 let facing = if at.x == p.x { right } else { p.x > at.x };
-                let gait = if done {
+                let gait = if !friends::separated(p, s.side, h) {
+                    return pose(h, Pose::Idle);
+                } else if done {
                     Pose::Idle
                 } else {
                     Pose::Trot(i.wrapping_add(1), facing)
@@ -615,7 +635,7 @@ unsafe fn animate(h: Handle) {
             }
         }
         Pose::Idle => {
-            if fullscreen(h) && !s.panel_open && s.on_top {
+            if fullscreen(h) && !s.panel_open {
                 SetTimer(h, ANIMATE, 10000, 0);
                 return;
             }
@@ -632,30 +652,15 @@ unsafe fn animate(h: Handle) {
                 s.care.advance(now());
                 s.cycle = s.cycle.wrapping_add(1)
             });
-            let step = s.cycle % 9;
-            if s.care.full < 24 && step % 3 == 0 {
-                Pose::Hungry(0)
-            } else if s.care.energy < 20 && step % 4 == 0 {
-                Pose::Nap(0)
-            } else {
-                match step {
-                    0 | 3 | 5 | 8
-                        if !s.stay
-                            && !s.panel_open
-                            && s.rest_until.is_none_or(|t| std::time::Instant::now() >= t) =>
-                    {
-                        roam(h)
-                    }
-                    2 | 6 => s.kind.groom((s.cycle / 9) * 2 + u32::from(step == 6), 0),
-                    7 => Pose::Bounce(0),
-                    1 | 4 => match progress::nature(s.kind).signature {
-                        PoseKind::Wag => Pose::Wag(0),
-                        PoseKind::Leap => Pose::Bounce(0),
-                        PoseKind::Nap => Pose::Nap(0),
-                        PoseKind::Watch => Pose::Blink,
-                    },
-                    3 => Pose::Blink,
-                    _ => Pose::Wag(0),
+            let mobile = !s.stay
+                && !s.panel_open
+                && s.rest_until.is_none_or(|t| std::time::Instant::now() >= t);
+            match behavior::idle(s.kind, s.cycle, pos(h), s.side, mobile) {
+                behavior::Choice::Stay(p) => p,
+                behavior::Choice::Walk => roam(h),
+                behavior::Choice::Go(v) => {
+                    edit(|s| s.visit = Some(v));
+                    Pose::Trot(0, false)
                 }
             }
         }
@@ -700,6 +705,7 @@ unsafe fn connect(h: Handle) {
     }
 }
 unsafe fn show(h: Handle, visible: bool) {
+    social::cancel();
     if !visible && !state().tray {
         return;
     }
@@ -728,6 +734,7 @@ unsafe fn command(h: Handle, id: u32) {
     if id == 0 {
         return;
     }
+    social::cancel();
     if state().page == Page::Alarm && !matches!(id, 47..=49 | 46 | 7) {
         focus::control(h, 46);
         if id == 20 {
@@ -742,6 +749,21 @@ unsafe fn command(h: Handle, id: u32) {
         fetch::stop();
     }
     match id {
+        70..=73 => {
+            panel::close();
+            if !social::start(Some(social::ACTIVITIES[(id - 70) as usize])) {
+                edit(|s| s.note = "Give two pets more room.");
+                panel::open(h);
+            }
+            return;
+        }
+        80..=84 => {
+            panel::close();
+            if !state().paused && !state().clock.active() && !state().hidden {
+                pose(h, Pose::Act(Trick::SOLO[(id - 80) as usize], 0, false));
+            }
+            return;
+        }
         61 => {
             friends::clear(true);
             return;
@@ -944,6 +966,29 @@ unsafe fn build_menu(s: State) -> Handle {
         item(11, 0, "Give a &treat");
         item(12, 0, "Play &fetch");
         item(13, 0, "Take a &nap");
+        let submenu = |label: &str, base: usize, items: &[&str], enabled: bool| {
+            let list = CreatePopupMenu();
+            if list != 0 {
+                for (i, name) in items.iter().enumerate() {
+                    AppendMenuW(list, 0, base + i, wide(name).as_ptr());
+                }
+                item(list as usize, if enabled { 0x10 } else { 0x13 }, label)
+            }
+        };
+        submenu(
+            "Show a trick",
+            80,
+            &["Stretch", "Sneeze", "Scratch", "Roll over", "Chase tail"],
+            !s.paused && !s.hidden && !s.clock.active() && s.game.is_none(),
+        );
+        if friends::any() {
+            submenu(
+                "Play together",
+                70,
+                &["Chase", "High five", "Cuddle", "Nap together"],
+                social::available(s),
+            );
+        }
         item(40, 0, "&Pomodoro timer");
         item(
             60,
@@ -989,6 +1034,7 @@ unsafe fn build_menu(s: State) -> Handle {
     popup
 }
 unsafe fn menu(h: Handle) {
+    social::cancel();
     KillTimer(h, DISMISS);
     let popup = build_menu(state());
     if popup == 0 {
@@ -1071,12 +1117,23 @@ unsafe extern "system" fn window(h: Handle, msg: u32, wp: usize, lp: isize) -> i
                 edit(|s| s.care.advance(now()));
                 panel::paint(h)
             }
-            ANIMATE if s.game.is_none() && !s.paused && !s.hidden && s.grab.is_none() => animate(h),
+            SOCIAL => social::tick(),
+            ANIMATE
+                if !social::paired(h)
+                    && s.game.is_none()
+                    && !s.paused
+                    && !s.hidden
+                    && s.grab.is_none() =>
+            {
+                animate(h)
+            }
             RECONNECT => connect(h),
             _ => {}
         },
         0x1f => drop_pet(h), // WM_CANCELMODE
         0x2e0 => {
+            social::cancel();
+            let s = state();
             fetch::stop();
             // WM_DPICHANGED
             let r = *(lp as *const Rect);
@@ -1100,6 +1157,7 @@ unsafe extern "system" fn window(h: Handle, msg: u32, wp: usize, lp: isize) -> i
             draw(h, at, side, s.pose);
         }
         0x7e | 0x1a => {
+            social::cancel();
             fetch::stop();
             reposition(h, false, GetDpiForWindow(h));
             layer(h);
@@ -1109,6 +1167,7 @@ unsafe extern "system" fn window(h: Handle, msg: u32, wp: usize, lp: isize) -> i
         }
         2 => {
             // WM_DESTROY
+            social::cancel();
             biome::close();
             friends::clear(false);
             edit(|st| st.ready = false);

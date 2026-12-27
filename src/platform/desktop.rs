@@ -268,6 +268,14 @@ fn icon_snapshot(work: Rect) -> (u64, Vec<Rect>) {
         }],
     )
 }
+// Exclude the reserved fallback strip and the biome from things to inspect.
+pub(super) fn real_icons() -> Vec<Rect> {
+    ICONS
+        .lock()
+        .ok()
+        .and_then(|v| v.1.clone())
+        .unwrap_or_default()
+}
 pub(super) fn version() -> u64 {
     ICON_VERSION
         .load(std::sync::atomic::Ordering::Relaxed)
@@ -351,6 +359,46 @@ fn sample_icons() {
         let areas = rectangles(list);
         DestroyWindow(list);
         CoUninitialize();
-        assert_eq!(areas.unwrap().len(), 3);
+        let icons = areas.unwrap();
+        assert_eq!(icons.len(), 3);
+        let r = *icons.iter().max_by_key(|r| r.right).unwrap();
+        let mut at = Point {
+            x: r.right + 150,
+            y: (r.top + r.bottom) / 2 - 48,
+        };
+        let area = Rect {
+            left: r.left - 500,
+            top: r.top - 500,
+            bottom: r.bottom + 500,
+            right: r.right + 500,
+        };
+        let version = ICON_VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        *ICONS.lock().unwrap() = (version, Some(icons));
+        let visit = behavior::nearby_icon(at, 96, area).unwrap();
+        let mut peek = false;
+        for i in 0..20 {
+            let (p, pose) = visit.step(
+                at,
+                96,
+                area,
+                Point {
+                    x: r.right + 600,
+                    y: r.top,
+                },
+                i,
+                0,
+            );
+            assert!(route::clear(at, p, area, 96));
+            assert!(p.x > r.right);
+            at = p;
+            if pose == Pose::Act(Trick::Peek, 0, false) {
+                peek = true;
+                break;
+            }
+        }
+        assert!(peek);
+        assert_eq!(at.x, r.right + 10);
+        let version = ICON_VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        *ICONS.lock().unwrap() = (version, None);
     }
 }

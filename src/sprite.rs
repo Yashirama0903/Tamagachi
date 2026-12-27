@@ -1,4 +1,7 @@
 //! Pixel layers for Pip. Zero alpha is part of the hit mask, including the corners.
+#[path = "antics.rs"]
+mod antics;
+pub use antics::Trick;
 pub const SIDE: usize = 48;
 pub type Frame = [[u32; SIDE]; SIDE];
 const INK: u32 = 0xff321e32;
@@ -32,6 +35,7 @@ pub enum Pose {
     Wag(u8),
     Hungry(u8),
     Groom(Gesture, u8),
+    Act(Trick, u8, bool),
 }
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
@@ -671,51 +675,56 @@ pub fn render_styled(pose: Pose, kind: Species, seed: u32, sparkle: u8) -> Frame
         c.dot(33, 34, 3, 0xfff69285);
         return c.0;
     }
-    let dy = match pose {
-        Pose::Groom(Gesture::Yawn, 3..=12) => -1,
-        Pose::Groom(_, i) => [0, 1, 1, 0, -1][i as usize % 5],
-        Pose::Happy => -2,
-        Pose::Picked => -1,
-        Pose::Trot(i, _) => match kind {
-            Species::Panda => [1, 1, 0, -1, 0, 1, 1, 0, -1, 0][i as usize % 10],
-            Species::Dog => [0, -1, -2, -1, 0, 1][i as usize % 6],
-            Species::Rabbit => [1, 0, -1, -1, -1, 0, 1, 1][i as usize % 8],
-            Species::Cat => [0, 0, -1, -1, 0, 0, -1, -1][i as usize % 8],
-            _ => [0, -1, -2, -1][i as usize % 4],
-        },
-        Pose::Bounce(i) => [0, 1, 0, -1, -2, -2, -1, 0, 1, 0][i as usize % 10],
-        Pose::Eat(i, _) | Pose::Rub(i) => {
-            if i % 2 == 0 {
-                0
-            } else {
-                -1
+    let dy = if let Pose::Act(action, i, _) = pose {
+        antics::draw(&mut c, kind, action, i)
+    } else {
+        let dy = match pose {
+            Pose::Groom(Gesture::Yawn, 3..=12) => -1,
+            Pose::Groom(_, i) => [0, 1, 1, 0, -1][i as usize % 5],
+            Pose::Happy => -2,
+            Pose::Picked => -1,
+            Pose::Trot(i, _) => match kind {
+                Species::Panda => [1, 1, 0, -1, 0, 1, 1, 0, -1, 0][i as usize % 10],
+                Species::Dog => [0, -1, -2, -1, 0, 1][i as usize % 6],
+                Species::Rabbit => [1, 0, -1, -1, -1, 0, 1, 1][i as usize % 8],
+                Species::Cat => [0, 0, -1, -1, 0, 0, -1, -1][i as usize % 8],
+                _ => [0, -1, -2, -1][i as usize % 4],
+            },
+            Pose::Bounce(i) => [0, 1, 0, -1, -2, -2, -1, 0, 1, 0][i as usize % 10],
+            Pose::Eat(i, _) | Pose::Rub(i) => {
+                if i % 2 == 0 {
+                    0
+                } else {
+                    -1
+                }
             }
-        }
-        Pose::Nap(i) => 1 + (i % 2) as i32,
-        _ => 0,
-    };
-    c.tail(pose, kind);
-    if let Pose::Trot(i, _) = pose {
-        if kind == Species::Dragon && flying(i) {
-            let beat = [1, 5, 10, 13, 10, 5, 0, -5, -8, -5, 0, 1][i as usize % 12];
-            for wing in [-1, 1] {
-                for j in 0..15 {
-                    let x = 19 + wing * (5 + j);
-                    let y = 30 - beat * j / 14 - j / 3;
-                    let h = 11 - j / 2 - (j % 5 - 2i32).abs();
-                    c.block(x, y, 1, h, INK);
-                    if j < 14 {
-                        c.block(x, y + 2, 1, h - 3, if j % 5 == 0 { PINE } else { LIGHT });
+            Pose::Nap(i) => 1 + (i % 2) as i32,
+            _ => 0,
+        };
+        c.tail(pose, kind);
+        if let Pose::Trot(i, _) = pose {
+            if kind == Species::Dragon && flying(i) {
+                let beat = [1, 5, 10, 13, 10, 5, 0, -5, -8, -5, 0, 1][i as usize % 12];
+                for wing in [-1, 1] {
+                    for j in 0..15 {
+                        let x = 19 + wing * (5 + j);
+                        let y = 30 - beat * j / 14 - j / 3;
+                        let h = 11 - j / 2 - (j % 5 - 2i32).abs();
+                        c.block(x, y, 1, h, INK);
+                        if j < 14 {
+                            c.block(x, y + 2, 1, h - 3, if j % 5 == 0 { PINE } else { LIGHT });
+                        }
                     }
                 }
             }
         }
-    }
-    c.body(pose, dy, kind);
-    c.face(pose, if pose == Pose::Blink { 1 } else { dy }, kind);
-    if let Pose::Groom(action, i) = pose {
-        c.gesture(action, i, dy);
-    }
+        c.body(pose, dy, kind);
+        c.face(pose, if pose == Pose::Blink { 1 } else { dy }, kind);
+        if let Pose::Groom(action, i) = pose {
+            c.gesture(action, i, dy);
+        }
+        dy
+    };
     let pat = pattern(seed, kind);
     if pat != FurPattern::Classic {
         c.apply_fur_pattern(pat, dy, pet_hash(seed, kind) >> 5);
@@ -923,6 +932,9 @@ pub fn render_styled(pose: Pose, kind: Species, seed: u32, sparkle: u8) -> Frame
             }
         }
     }
+    if let Pose::Act(action, i, right) = pose {
+        antics::orient(&mut c, action, i, right)
+    }
     if shiny && !matches!(pose, Pose::Climb(_)) {
         c.shiny_sparkles(sparkle % 6);
     }
@@ -1124,6 +1136,9 @@ fn pose_hash(pose: Pose, kind: Species, seed: u32, sparkle: u8) -> usize {
         Pose::Wag(a) => 0x800 | (a as u32),
         Pose::Hungry(a) => 0x900 | (a as u32),
         Pose::Groom(g, a) => 0xb00 | ((g as u32) << 4) | (a as u32),
+        Pose::Act(action, i, right) => {
+            0xc00 | ((action as u32) << 5) | ((i as u32) << 1) | right as u32
+        }
         Pose::BallRoll(a) => 0xa00 | (a as u32),
     };
     let mut h = (tag

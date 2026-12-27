@@ -15,10 +15,13 @@ pub(super) fn record(action: Action) {
         Action::Meal => 10,
         Action::Fetch => 12,
         Action::Rest => 13,
-        _ => return,
+        Action::Rub => 14,
+        Action::Treat => 11,
     };
     if let Some(p) = path() {
-        add(&p, state().kind, id, progress::today(), minute(), now())
+        let k = state().kind;
+        add(&p, k, id, progress::today(), minute(), now());
+        RECENT.with(|v| v.borrow_mut()[k as usize] = None);
     }
 }
 fn suggestion(p: &Path, k: Species, c: Care, day: u32, m: u32, t: u64) -> Option<u32> {
@@ -67,6 +70,7 @@ pub(super) unsafe fn check(h: Handle) {
     let m = minute();
     let day = progress::today();
     if let Some(id) = suggestion(&p, s.kind, state().care, day, m, now()) {
+        social::cancel();
         add(&p, s.kind, 0, day, m, now());
         edit(|s| s.page = Page::Ask(id));
         pose(
@@ -103,4 +107,78 @@ fn reminders_learn_days_per_pet_and_cool_down() {
     assert_eq!(suggestion(&p, k, low, 103, 722, t + 120), None);
     assert_eq!(suggestion(&p, k, c, 120, 2, t + 86400 * 17), None);
     std::fs::remove_file(p).unwrap();
+}
+
+// Cache only in-game actions. Each minute counts at most once per activity.
+// A burst of mouse movement cannot train a preference on its own.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub(super) struct Memory {
+    pub favorite: u8,
+    pub last: u64,
+}
+impl Memory {
+    pub fn label(self) -> &'static str {
+        match self.favorite {
+            10 => "Loves mealtime",
+            11 => "Loves treats",
+            12 => "Loves fetch",
+            13 => "Loves naps",
+            14 => "Loves head rubs",
+            _ => "Still learning",
+        }
+    }
+}
+thread_local! {
+    static RECENT:std::cell::RefCell<[Option<(u32,Memory)>;6]>=const{std::cell::RefCell::new([None;6])};
+}
+fn recall(p: &Path, k: Species, day: u32) -> Memory {
+    let sql=format!("WITH recent AS (SELECT activity,stamp FROM habits WHERE slot={} AND day BETWEEN {} AND {day} AND activity BETWEEN 10 AND 14)
+    SELECT COALESCE((SELECT activity FROM recent GROUP BY activity HAVING COUNT(*)>=3 ORDER BY COUNT(*) DESC,MAX(stamp) DESC,activity LIMIT 1),0),COALESCE(MAX(stamp),0) FROM recent",k as u8,day.saturating_sub(13));
+    let [favorite, last] = run::<2>(p, &sql).ok().flatten().unwrap_or_default();
+    Memory {
+        favorite: favorite as u8,
+        last,
+    }
+}
+pub(super) fn memory(k: Species) -> Memory {
+    let day = progress::today();
+    RECENT.with(|cache| {
+        let mut v = cache.borrow_mut();
+        let slot = &mut v[k as usize];
+        if let Some((d, m)) = *slot {
+            if d == day {
+                return m;
+            }
+        }
+        let m = path().map(|p| recall(&p, k, day)).unwrap_or_default();
+        *slot = Some((day, m));
+        m
+    })
+}
+#[test]
+fn favorites_change_with_care_and_ignore_prompts() {
+    let db = path().unwrap();
+    let k = Species::Rabbit;
+    for t in 1..10 {
+        add(&db, k, 14, 44, 60, t);
+    }
+    assert_eq!(recall(&db, k, 44).favorite, 0);
+    for t in 61..64 {
+        add(&db, k, 12, 44, t, t as u64);
+    }
+    add(&db, k, 0, 44, 90, 90);
+    assert_eq!(
+        recall(&db, k, 44),
+        Memory {
+            favorite: 12,
+            last: 63
+        }
+    );
+    assert_eq!(recall(&db, Species::Cat, 44), Memory::default());
+    for t in 101..105 {
+        add(&db, k, 13, 45, t, t as u64);
+    }
+    assert_eq!(recall(&db, k, 45).favorite, 13);
+    assert_eq!(recall(&db, k, 59), Memory::default());
+    std::fs::remove_file(db).unwrap();
 }

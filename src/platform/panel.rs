@@ -268,8 +268,8 @@ impl Paper {
             } else {
                 if k == s.kind && s.care.bond >= progress::REVEAL_BOND {
                     let (name, info) = progress::TRAITS[progress::secret(p.seed, k)];
-                    self.text(12, 177, 312, 14, GREEN, true, true, name);
-                    self.text(12, 197, 312, 13, INK, false, true, info);
+                    self.text(12, 172, 312, 14, GREEN, true, true, name);
+                    self.text(12, 190, 312, 13, INK, false, true, info);
                 } else {
                     self.text(
                         12,
@@ -286,6 +286,20 @@ impl Paper {
                         },
                     );
                 }
+                self.text(
+                    12,
+                    206,
+                    312,
+                    12,
+                    GREEN,
+                    true,
+                    true,
+                    &format!(
+                        "{}  ·  {}",
+                        routines::memory(k).label(),
+                        behavior::temper(k, p.seed).label()
+                    ),
+                );
                 button = if k == s.kind {
                     "Back to care".into()
                 } else {
@@ -1038,6 +1052,7 @@ pub unsafe fn create(owner: Handle) -> Handle {
     )
 }
 pub unsafe fn open(h: Handle) {
+    social::cancel();
     if state().panel == 0 {
         let panel = create(h);
         if panel == 0 {

@@ -600,7 +600,16 @@ impl Scene {
                 }
             } else if slot.pause && (t + i as u32 * 17) % 64 < 16 {
                 let phase = t + i as u32 * 17;
-                k.groom(phase / 64, (phase % 16) as u8)
+                let frame = (phase % 16) as u8;
+                if phase / 64 % 2 == 0 {
+                    k.groom(phase / 128, frame)
+                } else {
+                    Pose::Act(
+                        crate::sprite::Trick::SOLO[(phase as usize / 128 + i) % 5],
+                        frame,
+                        slot.right,
+                    )
+                }
             } else if slot.pause {
                 match k {
                     Species::RedPanda => {

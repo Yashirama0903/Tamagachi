@@ -4,7 +4,7 @@ An offline desktop companion for Windows 11 x64. The portable app uses Rust, Win
 
 ## Start with one pet
 
-Exit any older build by right-clicking the pet and choosing **Exit Tamagachi**. Extract the v0.8.0 ZIP and open **Tamagachi.exe**. This preview build is unsigned.
+Exit any older build by right-clicking the pet and choosing **Exit Tamagachi**. Extract the v0.9.0 ZIP and open **Tamagachi.exe**. This preview build is unsigned.
 
 Pick a portrait to preview a pet. Use **Back** to look around. Choose **Name pet (optional)** to set a nickname. You can also click your pet and choose **Rename** later. Leave the box empty and save to restore the original name. The green confirmation button locks in your permanent main pet. You can switch to earned friends later. Only the main pet advances quests.
 
@@ -30,6 +30,14 @@ Friends remain on the desktop when the widget closes. Their placement is saved l
 
 The profile seed gives each species a stable coat pattern and a 25% chance of a shiny palette with twinkling accents. Existing profiles keep the same starter and progress.
 
+## Tricks and playmates
+
+Right-click the selected pet and choose **Show a trick** to see it stretch, sneeze, scratch, roll over or chase its tail. The same tricks come up on their own.
+
+With two or more pets on one screen, close the care card and leave some room to move. A pair can chase each other, high-five, cuddle or nap together. Choose **Play together** from the selected pet's menu to start a specific activity. One pair plays at a time. Dragging either pet interrupts play. **Stay in place**, **Pause motion**, fetch and Pomodoro sessions suspend paired activities. These animations leave food, energy and quests unchanged.
+
+Open **Traits** to see your pet's cursor response and favorite activity. Biscuit follows a nearby pointer, Miso watches it and Clover may hop away. The other pets get a stable response from their profile. Pets stop when you reach for them and sometimes peek beside an accessible desktop icon. Cursor positions are never saved.
+
 ## Everyday controls
 
 - Click **Roam now** on the care card or in the tray menu to start walking immediately. This clears Pause and Stay. Your pet also wanders automatically behind normal windows when the card is closed. It pauses near your pointer so you can grab it.
@@ -52,6 +60,8 @@ Click **Show biome**, then drag the sky to move the window. Drag any edge to cha
 The scene follows the PC's local time and Northern Hemisphere seasons. Clouds drift, cabin smoke rises and leaves, petals or snow move across the landscape. The dragon beats its wings and lifts off, the rabbit hops, the dog bounds, the panda sways, the cat steps lightly and the red panda trots with its striped tail. The desktop pet and the widget residents use the same renderer.
 
 ## Care and habits
+
+Each pet remembers its most frequent activity over the last 14 calendar days. Meals, treats, fetch, naps and rubs count separately. An activity needs three accepted actions in different minutes to become a favorite. The most recent activity wins a tie. Favorites influence idle animations and what pets do together. Recent attention, hunger, tiredness, boredom and long gaps between visits also affect expressions and care hints.
 
 A meal adds 34 fullness. One point lasts 1,000 seconds, so normal care works out to two or three meals per day. Each fetch costs one extra point. Mood drops about one point per hour, energy recovers passively and bond stays earned.
 
@@ -84,8 +94,9 @@ cargo fmt --check
 cargo test --locked --all-targets
 cargo test --locked live_overlay -- --ignored --nocapture
 cargo test --locked sample_icons -- --ignored --nocapture
+cargo test --release --locked six_pet_session -- --ignored --nocapture
 cargo build --release --locked
 cargo run --example package --locked
 ```
 
-The icon packager creates `dist/v0.8.0/Tamagachi.exe`. Add the launch notes from `docs/Start-Here.txt` beside the executable before zipping. See [v0.8.0 verification](docs/v0.8.0.md), [v0.7.0 verification](docs/v0.7.0.md), [v0.6.0 verification](docs/v0.6.0.md), [v0.5.0 verification](docs/v0.5.0.md), [v0.4.0 verification](docs/v0.4.0.md), [v0.3.0 verification](docs/v0.3.0.md), [v0.2.0 checks](docs/v0.2.0.md), [original overlay](docs/phase-1.md) and the [project specification](docs/tamagotchi-codex-spec.md). Future milestones include genetics and parkour.
+The icon packager creates `dist/v0.9.0/Tamagachi.exe`. Add the launch notes from `docs/Start-Here.txt` beside the executable before zipping. See [v0.9.0 verification](docs/v0.9.0.md), [v0.8.0 verification](docs/v0.8.0.md), [v0.7.0 verification](docs/v0.7.0.md), [v0.6.0 verification](docs/v0.6.0.md), [v0.5.0 verification](docs/v0.5.0.md), [v0.4.0 verification](docs/v0.4.0.md), [v0.3.0 verification](docs/v0.3.0.md), [v0.2.0 checks](docs/v0.2.0.md), [original overlay](docs/phase-1.md) and the [project specification](docs/tamagotchi-codex-spec.md). Future milestones include genetics and parkour.
