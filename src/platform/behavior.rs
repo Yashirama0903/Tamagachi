@@ -81,6 +81,7 @@ pub(super) fn care(k: Species) -> Care {
 }
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Visit {
+    Jump(Point, Point),
     Inspect(Point, bool),
     Follow,
     Dodge(Point, bool),
@@ -181,6 +182,13 @@ pub(super) unsafe fn idle(k: Species, turn: u32, at: Point, side: i32, mobile: b
     let offset = progress::secret(seed, k);
     if mobile && (step == 2 || k == Species::Cat && step == 7) {
         let area = monitor(center(at, side)).work;
+        if round % 2 == 0 {
+            if let Some(goal) = parkour::landing(at, side, &desktop::real_icons(), area, |a, b| {
+                route::clear(a, b, area, side)
+            }) {
+                return Go(Visit::Jump(at, goal));
+            }
+        }
         if let Some(visit) = nearby_icon(at, side, area) {
             return Go(visit);
         }
@@ -233,6 +241,29 @@ impl Visit {
         let mid = center(at, side);
         let d = route::distance(mid, pt);
         let (target, right, action, limit) = match self {
+            Self::Jump(start, goal) => {
+                if d < side as f64 * 0.62
+                    || i >= parkour::FRAMES
+                    || at != parkour::sample(start, goal, side, i)
+                {
+                    return (at, Pose::Idle);
+                }
+                let next = parkour::sample(start, goal, side, i + 1);
+                if !route::clear(at, next, area, side)
+                    || !unsafe { friends::separated(next, side, h) }
+                {
+                    return (at, Pose::Idle);
+                }
+                let right = goal.x > start.x;
+                return (
+                    next,
+                    if next == goal {
+                        Pose::Act(Trick::Peek, 0, right)
+                    } else {
+                        Pose::Trot(i + 1, right)
+                    },
+                );
+            }
             Self::Inspect(p, r) => (p, r, Trick::Peek, 68),
             Self::Follow => {
                 if d > side as f64 * 4.5 {

@@ -5,6 +5,7 @@ mod biome;
 mod desktop;
 mod focus;
 mod friends;
+mod parkour;
 use friends::social;
 const SOCIAL: usize = 10;
 mod meadow;

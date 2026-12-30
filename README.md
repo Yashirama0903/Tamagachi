@@ -36,6 +36,8 @@ Right-click the selected pet and choose **Show a trick** to see it stretch, snee
 
 With two or more pets on one screen, close the care card and leave some room to move. A pair can chase each other, high-five, cuddle or nap together. Choose **Play together** from the selected pet's menu to start a specific activity. One pair plays at a time. Dragging either pet interrupts play. **Stay in place**, **Pause motion**, fetch and Pomodoro sessions suspend paired activities. These animations leave food, energy and quests unchanged.
 
+On alternating exploration rounds, pets can hop onto a nearby desktop icon and peek from above it. Leave open space above the icon for the jump. With no visible icons, pets near the bottom of the screen can hop along the work area above the taskbar. Turn on **Stay in place** to stop exploration.
+
 Open **Traits** to see your pet's cursor response and favorite activity. Biscuit follows a nearby pointer, Miso watches it and Clover may hop away. The other pets get a stable response from their profile. Pets stop when you reach for them and sometimes peek beside an accessible desktop icon. Cursor positions are never saved.
 
 ## Everyday controls
