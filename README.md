@@ -2,6 +2,8 @@
 
 An offline desktop companion for Windows 11 x64. The portable app uses Rust, Win32 and Windows SQLite. It needs no account, installer or network connection.
 
+See the [cloud preview guide](docs/cloud-preview.md) for Windows downloads, save precautions and parkour checks.
+
 ## Start with one pet
 
 Exit any older build by right-clicking the pet and choosing **Exit Tamagachi**. Extract the portable ZIP and open **Tamagachi.exe**. This preview build is unsigned.
@@ -96,6 +98,9 @@ cargo fmt --check
 cargo test --locked --all-targets
 cargo test --locked live_overlay -- --ignored --nocapture
 cargo test --locked sample_icons -- --ignored --nocapture
+cargo test --locked inspect_icon_rectangles -- --ignored --nocapture
+cargo test --locked desktop_tray -- --ignored --nocapture
+cargo test --release --locked perf_bench -- --ignored --nocapture
 cargo test --release --locked six_pet_session -- --ignored --nocapture
 cargo build --release --locked
 cargo run --example package --locked

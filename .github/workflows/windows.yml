@@ -63,3 +63,10 @@ jobs:
           } else {
             Write-Warning "No Explorer desktop in this session"
           }
+      - name: Check notification icon, hide and restore
+        if: always()
+        run: cargo test --locked desktop_tray -- --ignored --nocapture
+      - name: Measure sprite, route and database operations
+        run: cargo test --locked --release perf_bench -- --ignored --nocapture
+      - name: Run a 30-second six-pet session
+        run: cargo test --locked --release six_pet_session -- --ignored --nocapture
