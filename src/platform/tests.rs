@@ -70,7 +70,7 @@ fn live_overlay() {
         assert_eq!(state().profile.unwrap().main, Species::RedPanda);
         click(304, 23);
         let popup = build_menu(state());
-        for id in [10, 11, 12, 13, 24, 25, 80, 81, 82, 83, 84] {
+        for id in [10, 11, 12, 13, 19, 24, 25, 80, 81, 82, 83, 84] {
             assert_eq!(GetMenuState(popup, id, 0), 0);
         }
         assert_eq!(GetMenuState(popup, 70, 0), u32::MAX);

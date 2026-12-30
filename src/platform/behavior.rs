@@ -161,6 +161,14 @@ fn favorite(m: Memory) -> Option<Pose> {
         _ => return None,
     })
 }
+pub(super) fn jump(at: Point, side: i32, work: Rect, requested: bool) -> Option<Visit> {
+    let clear = |a, b| route::clear(a, b, work, side);
+    let mut goal = parkour::landing(at, side, &desktop::real_icons(), work, clear);
+    if requested && goal.is_none() {
+        goal = parkour::open_space(at, side, clear);
+    }
+    goal.map(|p| Visit::Jump(at, p))
+}
 pub(super) unsafe fn idle(k: Species, turn: u32, at: Point, side: i32, mobile: bool) -> Choice {
     let mobile = mobile && !social::playing();
     use Choice::*;
@@ -183,10 +191,8 @@ pub(super) unsafe fn idle(k: Species, turn: u32, at: Point, side: i32, mobile: b
     if mobile && (step == 2 || k == Species::Cat && step == 7) {
         let area = monitor(center(at, side)).work;
         if round % 2 == 0 {
-            if let Some(goal) = parkour::landing(at, side, &desktop::real_icons(), area, |a, b| {
-                route::clear(a, b, area, side)
-            }) {
-                return Go(Visit::Jump(at, goal));
+            if let Some(v) = jump(at, side, area, false) {
+                return Go(v);
             }
         }
         if let Some(visit) = nearby_icon(at, side, area) {
@@ -258,7 +264,7 @@ impl Visit {
                 return (
                     next,
                     if next == goal {
-                        Pose::Act(Trick::Peek, 0, right)
+                        Pose::Act(Trick::Balance, 0, right)
                     } else {
                         Pose::Trot(i + 1, right)
                     },
@@ -353,5 +359,36 @@ mod tests {
         );
         assert_eq!(inspect(at, 96, &[r], |_| false), None);
         assert_eq!(inspect(at, 96, &[], |_| true), None);
+    }
+
+    #[test]
+    fn jump_completes_in_open_space_and_stops_for_cursor_or_drag() {
+        let area = Rect {
+            left: 0,
+            top: 0,
+            right: 1400,
+            bottom: 900,
+        };
+        let start = Point { x: 850, y: 400 };
+        let away = Point { x: 50, y: 30 };
+        let hop = jump(start, 96, area, true).unwrap();
+        assert_eq!(
+            hop.step(start, 96, area, center(start, 96), 0, 0),
+            (start, Pose::Idle)
+        );
+        assert_eq!(hop.step(start, 96, area, away, 5, 0), (start, Pose::Idle));
+        let mut at = start;
+        for i in 0..parkour::FRAMES {
+            let (next, pose) = hop.step(at, 96, area, away, i, 0);
+            assert!(route::clear(at, next, area, 96));
+            if i + 1 == parkour::FRAMES {
+                assert_eq!(pose, Pose::Act(Trick::Balance, 0, false));
+            } else {
+                assert_eq!(pose, Pose::Trot(i + 1, false));
+                assert!(next.y < start.y);
+            }
+            at = next;
+        }
+        assert_eq!(at, Point { x: 754, y: 400 });
     }
 }

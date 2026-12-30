@@ -185,40 +185,73 @@ unsafe fn rectangles(list: Handle) -> Option<Vec<Rect>> {
     }
     let v = &*(*a).methods;
     let mut n = 0;
-    let mut ok = (v.count)(a, &mut n) == 0 && (0..=10000).contains(&n);
-    let mut result = if ok {
-        Vec::with_capacity(n as usize)
-    } else {
-        Vec::new()
-    };
-    if ok {
-        for id in 1..=n {
+    let result = if (v.count)(a, &mut n) == 0 {
+        collect_icons(n, |id| {
             let (mut x, mut y, mut w, mut h) = (0, 0, 0, 0);
             let child = Child {
                 tag: 3,
                 value: id as i64,
                 extra: 0,
             };
-            if (v.location)(a, &mut x, &mut y, &mut w, &mut h, child) != 0
-                || !(1..=4096).contains(&w)
-                || !(1..=4096).contains(&h)
-            {
-                ok = false;
-                break;
-            }
-            result.push(Rect {
-                left: x,
-                top: y,
-                right: x.saturating_add(w),
-                bottom: y.saturating_add(h),
-            });
-        }
-    }
+            ((v.location)(a, &mut x, &mut y, &mut w, &mut h, child) == 0).then_some((x, y, w, h))
+        })
+    } else {
+        None
+    };
     #[cfg(test)]
-    println!("Count {n} accessible {}", result.len());
+    println!("Count {n} accessible {:?}", result.as_ref().map(Vec::len));
     (v.release)(a);
-    ok.then_some(result)
+    result
 }
+
+// Explorer can expose virtual children or lose one item during a scan.
+// Keep usable geometry, but do not mistake a failed scan for an empty desktop.
+fn collect_icons(
+    n: i32,
+    mut locate: impl FnMut(i32) -> Option<(i32, i32, i32, i32)>,
+) -> Option<Vec<Rect>> {
+    if !(0..=10000).contains(&n) {
+        return None;
+    }
+    let mut result = Vec::with_capacity(n as usize);
+    for id in 1..=n {
+        let Some((x, y, w, h)) = locate(id) else {
+            continue;
+        };
+        if !(1..=4096).contains(&w)
+            || !(1..=4096).contains(&h)
+            || x.unsigned_abs() > 1_000_000
+            || y.unsigned_abs() > 1_000_000
+        {
+            continue;
+        }
+        result.push(Rect {
+            left: x,
+            top: y,
+            right: x + w,
+            bottom: y + h,
+        });
+    }
+    (n == 0 || !result.is_empty()).then_some(result)
+}
+
+#[test]
+fn mixed_accessibility_results_preserve_valid_icons() {
+    let icons = collect_icons(5, |i| match i {
+        1 => Some((-130, 0, 50, 60)),
+        2 => None,
+        3 => Some((20, 20, 0, 30)),
+        4 => Some((i32::MAX, 0, 100, 100)),
+        _ => Some((80, 40, 60, 60)),
+    })
+    .unwrap();
+    assert_eq!(icons.len(), 2);
+    assert_eq!((icons[0].right, icons[1].bottom), (-80, 100));
+    assert_eq!(collect_icons(0, |_| None), Some(vec![]));
+    assert_eq!(collect_icons(3, |_| None), None);
+    assert_eq!(collect_icons(10001, |_| unreachable!()), None);
+}
+
 static ICON_VERSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static ICONS: Mutex<(u64, Option<Vec<Rect>>)> = Mutex::new((0, None));
 pub(super) fn start() {
@@ -398,6 +431,29 @@ fn sample_icons() {
         }
         assert!(peek);
         assert_eq!(at.x, r.right + 10);
+        // Start level with the top of the icon, leaving room for takeoff.
+        at.y = r.top - 106;
+        let hop = behavior::jump(at, 96, area, false).unwrap();
+        for i in 0..parkour::FRAMES {
+            let (p, pose) = hop.step(
+                at,
+                96,
+                area,
+                Point {
+                    x: area.right,
+                    y: area.bottom,
+                },
+                i,
+                0,
+            );
+            assert!(route::clear(at, p, area, 96));
+            if i + 1 == parkour::FRAMES {
+                assert_eq!(pose, Pose::Act(Trick::Balance, 0, false));
+            }
+            at = p;
+        }
+        assert_eq!(at.y + 96, r.top - 10);
+        assert_eq!(at.x, r.left + (r.right - r.left - 96) / 2);
         let version = ICON_VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
         *ICONS.lock().unwrap() = (version, None);
     }

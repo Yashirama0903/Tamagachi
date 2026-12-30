@@ -221,6 +221,7 @@ unsafe fn arm(h: Handle) {
         Pose::Happy => 850,
         Pose::Eat(..) => 170,
         Pose::Nap(_) => 420,
+        Pose::Trot(..) if matches!(s.visit, Some(behavior::Visit::Jump(..))) => parkour::FRAME_MS,
         Pose::Trot(..) => 66,
         Pose::Wag(_) => {
             if s.kind == Species::Dog {
@@ -732,7 +733,7 @@ unsafe fn command(h: Handle, id: u32) {
         panel::open(h);
         return;
     }
-    if id == 0 {
+    if id == 0 || (id == 19 && !social::available(state())) {
         return;
     }
     social::cancel();
@@ -863,6 +864,20 @@ unsafe fn command(h: Handle, id: u32) {
                 s.rest_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(6))
             });
             layer(h);
+        }
+        19 => {
+            panel::close();
+            let s = state();
+            let at = pos(h);
+            let work = monitor(center(at, s.side)).work;
+            if let Some(v @ behavior::Visit::Jump(_, goal)) = behavior::jump(at, s.side, work, true)
+            {
+                edit(|s| s.visit = Some(v));
+                pose(h, Pose::Trot(0, goal.x > at.x));
+            } else {
+                edit(|s| s.note = "I need room to jump.");
+                panel::open(h);
+            }
         }
         17 => {}
         18 => {
@@ -1006,6 +1021,7 @@ unsafe fn build_menu(s: State) -> Handle {
         item(28, 0, "Rename pet…");
         item(0, 0x800, "");
         item(18, 0, "&Roam now");
+        item(19, if social::available(s) { 0 } else { 3 }, "&Jump now");
         item(16, 0, "Move pet here");
         let options = CreatePopupMenu();
         if options != 0 {

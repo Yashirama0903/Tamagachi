@@ -16,6 +16,7 @@ pub enum Trick {
     Nuzzle,
     HighFive,
     Doze,
+    Balance,
 }
 impl Trick {
     pub const SOLO: [Self; 5] = [
@@ -66,12 +67,14 @@ pub(super) fn draw(c: &mut Canvas, k: Species, action: Trick, frame: u8) -> i32 
         Stretch => -rise / 4,
         Scratch => beat,
         Shy | Lonely | Bored | Doze => rise / 2 + beat / 2,
+        Balance => [3, 4, 2, 0, -1, 0, 1, 0, -1, 0, 1, 0, -1, 0, 0, 0][i],
         Peek => 2 - rise / 2 + beat / 2,
         Nuzzle => beat,
         HighFive => 1 - rise / 3,
         _ => 0,
     };
     let face = match action {
+        Balance if i > 2 => Pose::Happy,
         Peek | ChaseTail => Pose::Idle,
         HighFive | Nuzzle | Scratch => Pose::Happy,
         Shy if i < 4 || i >= 12 => Pose::Idle,
@@ -93,6 +96,20 @@ pub(super) fn draw(c: &mut Canvas, k: Species, action: Trick, frame: u8) -> i32 
     );
     c.face(face, dy, k);
     match action {
+        Balance => {
+            // Compress on impact, then tip the outstretched paws in opposition.
+            let tilt = [0, 0, 1, 3, 5, 4, 2, 0, -2, -4, -3, -1, 1, 2, 1, 0][i];
+            for s in [-1, 1] {
+                reach(
+                    c,
+                    (19 + 8 * s, 35),
+                    (19 + s * (9 + rise * 3 / 4), 37 - rise / 2 + s * tilt),
+                );
+            }
+            if (2..6).contains(&i) {
+                c.spark(39, 13 - i as i32);
+            }
+        }
         Stretch => {
             for s in [-1, 1] {
                 reach(
@@ -263,7 +280,7 @@ fn every_action_is_animated_mirrored_and_clickable() {
     for k in Species::ALL {
         for action in Trick::SOLO
             .into_iter()
-            .chain([Peek, Shy, Lonely, Bored, Nuzzle, HighFive, Doze])
+            .chain([Peek, Shy, Lonely, Bored, Nuzzle, HighFive, Doze, Balance])
         {
             let mut frames = Vec::new();
             for i in 0..16 {

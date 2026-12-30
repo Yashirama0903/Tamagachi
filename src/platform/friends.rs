@@ -326,6 +326,9 @@ unsafe fn tick(mut f: Friend) {
                 gait,
                 match gait {
                     Pose::Act(a, ..) => a.delay(),
+                    Pose::Trot(..) if matches!(f.visit, Some(behavior::Visit::Jump(..))) => {
+                        parkour::FRAME_MS
+                    }
                     _ => 92,
                 },
             )

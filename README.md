@@ -4,7 +4,7 @@ An offline desktop companion for Windows 11 x64. The portable app uses Rust, Win
 
 ## Start with one pet
 
-Exit any older build by right-clicking the pet and choosing **Exit Tamagachi**. Extract the v0.9.0 ZIP and open **Tamagachi.exe**. This preview build is unsigned.
+Exit any older build by right-clicking the pet and choosing **Exit Tamagachi**. Extract the portable ZIP and open **Tamagachi.exe**. This preview build is unsigned.
 
 Pick a portrait to preview a pet. Use **Back** to look around. Choose **Name pet (optional)** to set a nickname. You can also click your pet and choose **Rename** later. Leave the box empty and save to restore the original name. The green confirmation button locks in your permanent main pet. You can switch to earned friends later. Only the main pet advances quests.
 
@@ -36,7 +36,7 @@ Right-click the selected pet and choose **Show a trick** to see it stretch, snee
 
 With two or more pets on one screen, close the care card and leave some room to move. A pair can chase each other, high-five, cuddle or nap together. Choose **Play together** from the selected pet's menu to start a specific activity. One pair plays at a time. Dragging either pet interrupts play. **Stay in place**, **Pause motion**, fetch and Pomodoro sessions suspend paired activities. These animations leave food, energy and quests unchanged.
 
-On alternating exploration rounds, pets can hop onto a nearby desktop icon and peek from above it. Leave open space above the icon for the jump. With no visible icons, pets near the bottom of the screen can hop along the work area above the taskbar. Turn on **Stay in place** to stop exploration.
+Right-click the selected pet and choose **Jump now**. Your pet aims for a nearby icon, spreads its paws to balance on landing and can hop across open space if no icon is reachable. Pets also try jumps on alternating exploration rounds. Leave open space above the icon for the jump. With no visible icons, pets near the bottom of the screen can hop along the work area above the taskbar. Turn on **Stay in place** to stop exploration.
 
 Open **Traits** to see your pet's cursor response and favorite activity. Biscuit follows a nearby pointer, Miso watches it and Clover may hop away. The other pets get a stable response from their profile. Pets stop when you reach for them and sometimes peek beside an accessible desktop icon. Cursor positions are never saved.
 
@@ -101,4 +101,4 @@ cargo build --release --locked
 cargo run --example package --locked
 ```
 
-The icon packager creates `dist/v0.9.0/Tamagachi.exe`. Add the launch notes from `docs/Start-Here.txt` beside the executable before zipping. See [v0.9.0 verification](docs/v0.9.0.md), [v0.8.0 verification](docs/v0.8.0.md), [v0.7.0 verification](docs/v0.7.0.md), [v0.6.0 verification](docs/v0.6.0.md), [v0.5.0 verification](docs/v0.5.0.md), [v0.4.0 verification](docs/v0.4.0.md), [v0.3.0 verification](docs/v0.3.0.md), [v0.2.0 checks](docs/v0.2.0.md), [original overlay](docs/phase-1.md) and the [project specification](docs/tamagotchi-codex-spec.md). Future milestones include genetics and parkour.
+The icon packager creates `dist/v0.10.0-dev.1/Tamagachi.exe`. Add the launch notes from `docs/Start-Here.txt` beside the executable before zipping. See [v0.9.0 verification](docs/v0.9.0.md), [v0.8.0 verification](docs/v0.8.0.md), [v0.7.0 verification](docs/v0.7.0.md), [v0.6.0 verification](docs/v0.6.0.md), [v0.5.0 verification](docs/v0.5.0.md), [v0.4.0 verification](docs/v0.4.0.md), [v0.3.0 verification](docs/v0.3.0.md), [v0.2.0 checks](docs/v0.2.0.md), [original overlay](docs/phase-1.md) and the [project specification](docs/tamagotchi-codex-spec.md). Future milestones include genetics.
