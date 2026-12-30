@@ -1,0 +1,43 @@
+name: Windows desktop checks
+on:
+  push:
+    branches: [cloud-tamagotchi-project]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check formatting
+        run: cargo fmt --check
+      - name: Test app and packager
+        run: cargo test --locked --all-targets
+      - name: Build portable app
+        run: cargo build --locked --release
+      - name: Embed icons
+        run: cargo run --locked --example package
+      - name: Check portable package
+        shell: pwsh
+        run: |
+          $version = (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).packages[0].version
+          $folder = "dist/v$version"
+          Copy-Item docs/Start-Here.txt $folder
+          $exe = Get-Item "$folder/Tamagachi.exe"
+          if ($exe.Length -le (Get-Item target/release/tamagachi.exe).Length) {
+            throw "Expected embedded icon resources"
+          }
+          Get-FileHash $exe.FullName
+      - name: Save Windows preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: Tamagachi-Windows-x64-${{ github.sha }}
+          path: dist/v*/*
+          if-no-files-found: error
+          retention-days: 14
