@@ -152,8 +152,6 @@ struct SqliteApi {
     close: Close,
     exec: Exec,
 }
-unsafe impl Send for SqliteApi {}
-unsafe impl Sync for SqliteApi {}
 
 fn sqlite_api() -> Result<&'static SqliteApi, ()> {
     static API: std::sync::OnceLock<Option<SqliteApi>> = std::sync::OnceLock::new();
@@ -180,156 +178,112 @@ fn sqlite_api() -> Result<&'static SqliteApi, ()> {
     .ok_or(())
 }
 
-static INIT_PATHS: std::sync::OnceLock<std::sync::Mutex<Vec<std::path::PathBuf>>> =
-    std::sync::OnceLock::new();
-
-fn is_initialized(path: &Path) -> bool {
-    let lock = INIT_PATHS.get_or_init(|| std::sync::Mutex::new(Vec::new()));
-    lock.lock()
-        .map(|v| v.iter().any(|p| p == path))
-        .unwrap_or(false)
+struct Connection {
+    db: Db,
+    api: &'static SqliteApi,
 }
-
-fn mark_initialized(path: &Path) {
-    let lock = INIT_PATHS.get_or_init(|| std::sync::Mutex::new(Vec::new()));
-    if let Ok(mut v) = lock.lock() {
-        if !v.iter().any(|p| p == path) {
-            v.push(path.to_path_buf());
+impl Drop for Connection {
+    fn drop(&mut self) {
+        unsafe {
+            (self.api.close)(self.db);
         }
     }
 }
 
-#[cfg(not(test))]
-struct PooledDb {
-    path: std::path::PathBuf,
-    db: Db,
-}
-#[cfg(not(test))]
-unsafe impl Send for PooledDb {}
+impl Connection {
+    fn open(path: &Path) -> Result<Self, ()> {
+        use std::os::windows::ffi::OsStrExt;
+        let api = sqlite_api()?;
+        let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        let mut db = null_mut();
+        let status = unsafe { (api.open)(name.as_ptr(), &mut db) };
+        if db.is_null() {
+            return Err(());
+        }
+        let conn = Self { db, api };
+        if status != 0 {
+            return Err(());
+        }
+        conn.execute::<1>(SCHEMA)?;
+        Ok(conn)
+    }
 
-#[cfg(not(test))]
-static POOLED: std::sync::Mutex<Option<PooledDb>> = std::sync::Mutex::new(None);
+    fn execute<const N: usize>(&self, query: &str) -> Result<Option<[u64; N]>, ()> {
+        let sql = CString::new(query).map_err(|_| ())?;
+        let mut result = None::<[u64; N]>;
+        unsafe {
+            let status = (self.api.exec)(
+                self.db,
+                sql.as_ptr(),
+                Some(read::<N>),
+                (&mut result as *mut Option<[u64; N]>).cast(),
+                null_mut(),
+            );
+            if status != 0 {
+                // RAISE(ABORT) cancels the statement but leaves BEGIN open.
+                // Each caller owns a whole transaction. Never replay a partial batch.
+                (self.api.exec)(self.db, c"ROLLBACK".as_ptr(), None, null_mut(), null_mut());
+                return Err(());
+            }
+        }
+        Ok(result)
+    }
+}
 
 pub(crate) fn run<const N: usize>(path: &Path, query: &str) -> Result<Option<[u64; N]>, ()> {
-    let api = sqlite_api()?;
-    let need_schema = !is_initialized(path);
+    // Tests remove their temporary database after the last call.
+    #[cfg(test)]
+    {
+        Connection::open(path)?.execute(query)
+    }
 
     #[cfg(not(test))]
     {
-        if let Ok(mut guard) = POOLED.lock() {
-            let reuse = guard.as_ref().is_some_and(|p| p.path == path);
-            if !reuse {
-                if let Some(old) = guard.take() {
-                    unsafe {
-                        (api.close)(old.db);
-                    }
-                }
-                use std::os::windows::ffi::OsStrExt;
-                let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-                let mut db = null_mut();
-                if unsafe { (api.open)(name.as_ptr(), &mut db) } != 0 {
-                    if !db.is_null() {
-                        unsafe {
-                            (api.close)(db);
-                        }
-                    }
-                    return Err(());
-                }
-                let schema_c = CString::new(SCHEMA).map_err(|_| ())?;
-                let st = unsafe { (api.exec)(db, schema_c.as_ptr(), None, null_mut(), null_mut()) };
-                if st != 0 {
-                    unsafe {
-                        (api.close)(db);
-                    }
-                    return Err(());
-                }
-                mark_initialized(path);
-                *guard = Some(PooledDb {
-                    path: path.to_path_buf(),
-                    db,
-                });
+        // Keep the handle on the UI thread. Never share a raw SQLite pointer.
+        thread_local! {
+            static CACHE: std::cell::RefCell<Option<(std::path::PathBuf, Connection)>> =
+                const { std::cell::RefCell::new(None) };
+        }
+        CACHE.with(|cache| {
+            let mut slot = cache.try_borrow_mut().map_err(|_| ())?;
+            if slot.as_ref().is_none_or(|(p, _)| p != path) {
+                *slot = Some((path.to_owned(), Connection::open(path)?));
             }
-            if let Some(pooled) = guard.as_ref() {
-                let sql = CString::new(query).map_err(|_| ())?;
-                let mut result = None::<[u64; N]>;
-                let status = unsafe {
-                    (api.exec)(
-                        pooled.db,
-                        sql.as_ptr(),
-                        Some(read::<N>),
-                        (&mut result as *mut Option<[u64; N]>).cast(),
-                        null_mut(),
-                    )
-                };
-                return if status == 0 { Ok(result) } else { Err(()) };
+            let (_, conn) = slot.as_ref().ok_or(())?;
+            let result = conn.execute(query);
+            if result.is_err() {
+                // Even a failed rollback cannot poison subsequent writes.
+                *slot = None;
             }
-        }
-    }
-
-    use std::os::windows::ffi::OsStrExt;
-    let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-    let mut db = null_mut();
-    if unsafe { (api.open)(name.as_ptr(), &mut db) } != 0 {
-        if !db.is_null() {
-            unsafe {
-                (api.close)(db);
-            }
-        }
-        return Err(());
-    }
-    let mut result = None::<[u64; N]>;
-    let mut status = if need_schema {
-        let sql = CString::new(format!("{SCHEMA}{query}")).map_err(|_| {
-            unsafe { (api.close)(db) };
-        })?;
-        unsafe {
-            (api.exec)(
-                db,
-                sql.as_ptr(),
-                Some(read::<N>),
-                (&mut result as *mut Option<[u64; N]>).cast(),
-                null_mut(),
-            )
-        }
-    } else {
-        let sql = CString::new(query).map_err(|_| {
-            unsafe { (api.close)(db) };
-        })?;
-        unsafe {
-            (api.exec)(
-                db,
-                sql.as_ptr(),
-                Some(read::<N>),
-                (&mut result as *mut Option<[u64; N]>).cast(),
-                null_mut(),
-            )
-        }
-    };
-    if status != 0 && !need_schema {
-        // File may have been recreated without schema; retry once with SCHEMA.
-        result = None;
-        if let Ok(sql) = CString::new(format!("{SCHEMA}{query}")) {
-            status = unsafe {
-                (api.exec)(
-                    db,
-                    sql.as_ptr(),
-                    Some(read::<N>),
-                    (&mut result as *mut Option<[u64; N]>).cast(),
-                    null_mut(),
-                )
-            };
-        }
-    }
-    unsafe {
-        (api.close)(db);
-    }
-    if status == 0 {
-        mark_initialized(path);
-        Ok(result)
-    } else {
-        Err(())
+            result
+        })
     }
 }
+
+#[test]
+fn rejected_batch_rolls_back_and_same_connection_can_save_again() {
+    let file = path().unwrap();
+    let db = Connection::open(&file).unwrap();
+    db.execute::<1>("INSERT INTO care VALUES(0,45,62,74,5,90,1)")
+        .unwrap();
+    assert!(db
+        .execute::<1>(
+            "BEGIN IMMEDIATE;
+        UPDATE care SET food=99 WHERE id=0;
+        INSERT INTO care VALUES(0,0,0,0,0,0,0); COMMIT;"
+        )
+        .is_err());
+    assert_eq!(
+        db.execute("SELECT food FROM care WHERE id=0"),
+        Ok(Some([45]))
+    );
+    db.execute::<1>("BEGIN IMMEDIATE; UPDATE care SET food=79 WHERE id=0; COMMIT;")
+        .unwrap();
+    drop(db);
+    assert_eq!(access(&file, 0).unwrap().unwrap().full, 79);
+    std::fs::remove_file(file).unwrap();
+}
+
 #[test]
 fn roundtrip() {
     let p = std::env::temp_dir().join(format!("tamagachi-test-{}.sqlite3", std::process::id()));
