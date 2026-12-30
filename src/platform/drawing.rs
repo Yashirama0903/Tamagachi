@@ -224,3 +224,59 @@ pub unsafe fn tray_icon() -> Handle {
     DeleteObject(mask);
     icon
 }
+
+// Explicit WM_NCHITTEST for shells that treat a layered window as a full rectangle.
+// Match the pixel-center sampling in scaled_pet_styled, including negative monitors.
+pub(super) unsafe fn hit_test(
+    h: Handle,
+    lp: isize,
+    side: i32,
+    pose: Pose,
+    kind: crate::sprite::Species,
+    sparkle: u8,
+) -> isize {
+    let at = super::pos(h);
+    let x = lp as i16 as i32 - at.x;
+    let y = (lp >> 16) as i16 as i32 - at.y;
+    let seed = super::state().profile.map_or(0, |p| p.seed);
+    if opaque(x, y, side, pose, kind, seed, sparkle) {
+        1
+    } else {
+        -1
+    } // HTCLIENT or HTTRANSPARENT
+}
+fn opaque(
+    x: i32,
+    y: i32,
+    side: i32,
+    pose: Pose,
+    kind: crate::sprite::Species,
+    seed: u32,
+    sparkle: u8,
+) -> bool {
+    if !(0..side).contains(&x) || !(0..side).contains(&y) {
+        return false;
+    }
+    let sample = |n: i32| (2 * n + 1) as usize * crate::sprite::SIDE / (2 * side) as usize;
+    crate::sprite::with_cached_styled(pose, kind, seed, sparkle, |frame| {
+        frame[sample(y)][sample(x)] >> 24 != 0
+    })
+}
+
+#[test]
+fn pointer_mask_tracks_rendered_pixels() {
+    for k in crate::sprite::Species::ALL {
+        for n in [64, 117, 144] {
+            let mut pixels = vec![0; n * n];
+            let pose = Pose::Trot(3, true);
+            scaled_pet_styled(pose, n, &mut pixels, k, 23, 2);
+            for (i, pixel) in pixels.iter().enumerate() {
+                assert_eq!(
+                    opaque((i % n) as i32, (i / n) as i32, n as i32, pose, k, 23, 2),
+                    pixel >> 24 != 0
+                );
+            }
+            assert!(!opaque(-1, 0, n as i32, pose, k, 23, 2));
+        }
+    }
+}

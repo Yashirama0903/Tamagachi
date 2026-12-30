@@ -1060,6 +1060,7 @@ unsafe extern "system" fn window(h: Handle, msg: u32, wp: usize, lp: isize) -> i
         return DefWindowProcW(h, msg, wp, lp);
     }
     match msg {
+        0x84 => return drawing::hit_test(h, lp, s.side, s.pose, s.kind, s.sparkle),
         0x21 => return 3, // WM_MOUSEACTIVATE -> MA_NOACTIVATE
         0x200 if s.grab.is_some() => drag_to(h, cursor()),
         0x200 => rub(h, lp),

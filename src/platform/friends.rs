@@ -432,6 +432,7 @@ unsafe extern "system" fn proc(h: Handle, msg: u32, wp: usize, lp: isize) -> isi
         return DefWindowProcW(h, msg, wp, lp);
     };
     match msg {
+        0x84 => return drawing::hit_test(h, lp, f.side, f.pose, f.kind, f.sparkle),
         DOWN => {
             social::cancel();
             f.pose = Pose::Idle;

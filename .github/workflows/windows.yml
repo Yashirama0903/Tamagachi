@@ -41,3 +41,25 @@ jobs:
           path: dist/v*/*
           if-no-files-found: error
           retention-days: 14
+
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test layered windows, care, fetch, friends and timers
+        run: cargo test --locked live_overlay -- --ignored --nocapture
+      - name: Test icon detection and approach with three sample icons
+        if: always()
+        run: cargo test --locked sample_icons -- --ignored --nocapture
+      - name: Check Explorer icon geometry when a shell is available
+        if: always()
+        shell: pwsh
+        run: |
+          if (Get-Process explorer -ErrorAction SilentlyContinue) {
+            cargo test --locked inspect_icon_rectangles -- --ignored --nocapture
+          } else {
+            Write-Warning "No Explorer desktop in this session"
+          }
