@@ -371,7 +371,7 @@ pub(in crate::platform) unsafe fn start(request: Option<Activity>) -> bool {
     };
     if d.automatic {
         let [visitor, host] = d.actors;
-        let seed = s.profile.unwrap().seed;
+        let seed = journal::seed(visitor.kind, s.profile.unwrap().seed);
         let familiar = journal::score(host.kind, visitor.kind);
         let shy = behavior::temper(visitor.kind, seed) == behavior::Temper::Timid;
         let tired = behavior::care(visitor.kind).energy < 18;

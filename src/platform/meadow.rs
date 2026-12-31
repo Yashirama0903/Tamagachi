@@ -685,9 +685,10 @@ impl Scene {
                 if k == p.active { 0xffcf68 } else { 0x637e87 },
             );
             let draw_y = (y - lift_px).max(25);
-            let shiny = crate::sprite::is_shiny(p.seed, k);
+            let seed = super::journal::seed(k, p.seed);
+            let shiny = crate::sprite::is_shiny(seed, k);
             let sparkle_phase = ((t / 4) as u8).wrapping_add(i as u8);
-            crate::sprite::with_cached_styled(pose, k, p.seed, sparkle_phase, |img| {
+            crate::sprite::with_cached_styled(pose, k, seed, sparkle_phase, |img| {
                 for j in 0..tall {
                     let py = draw_y + j;
                     if !(0..H).contains(&py) {

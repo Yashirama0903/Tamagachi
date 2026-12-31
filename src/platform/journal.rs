@@ -26,10 +26,15 @@ pub(super) fn remember(k: Species, reason: &'static str) {
 pub(super) fn reason(k: Species) -> &'static str {
     REASONS.with(Cell::get)[k as usize]
 }
+pub(super) fn seed(k: Species, household: u32) -> u32 {
+    GENES
+        .with(Cell::get)
+        .map_or(household, |all| all[k as usize].seed)
+}
 pub(super) fn genes(k: Species, seed: u32) -> Genome {
     GENES
         .with(Cell::get)
-        .filter(|a| a[0].seed == seed)
+        .filter(|a| a[k as usize].seed == seed)
         .map(|a| a[k as usize])
         .unwrap_or_else(|| Genome::founder(k, seed, [0; 16]))
 }
@@ -95,7 +100,7 @@ pub(super) fn complete(pair: [Species; 2], activity: usize) -> Result<(), ()> {
     Ok(())
 }
 pub(super) fn summary(p: Profile, k: Species) -> String {
-    let g = genes(k, p.seed);
+    let g = genes(k, seed(k, p.seed));
     let (favorite, dislike) = g.treats();
     let mut out = format!(
         "{}   ·   {}

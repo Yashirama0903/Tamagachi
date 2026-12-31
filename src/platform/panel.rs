@@ -202,7 +202,7 @@ impl<'a> Paper<'a> {
         let nature = progress::nature(k);
         let unlocked = s.profile.is_some_and(|p| p.allowed(k));
         let seed = if unlocked {
-            s.profile.map_or(0, |p| p.seed)
+            s.profile.map_or(0, |p| journal::seed(k, p.seed))
         } else {
             0
         };
@@ -291,7 +291,7 @@ impl<'a> Paper<'a> {
                 );
             } else {
                 if k == s.kind && s.care.bond >= progress::REVEAL_BOND {
-                    let (name, info) = progress::TRAITS[progress::secret(p.seed, k)];
+                    let (name, info) = progress::TRAITS[progress::secret(seed, k)];
                     self.text(12, 172, 312, 14, MINT, true, true, name);
                     self.text(12, 190, 312, 13, WHITE, false, true, info);
                 } else {
@@ -321,7 +321,7 @@ impl<'a> Paper<'a> {
                     &format!(
                         "{}  ·  {}",
                         routines::memory(k).label(),
-                        behavior::temper(k, p.seed).label()
+                        behavior::temper(k, seed).label()
                     ),
                 );
                 button = if k == s.kind {
@@ -339,7 +339,7 @@ impl<'a> Paper<'a> {
                 WHITE,
                 true,
                 true,
-                "Your main pet is permanent.",
+                "Your starter species is permanent.",
             );
             self.text(
                 10,
@@ -349,7 +349,7 @@ impl<'a> Paper<'a> {
                 WHITE,
                 false,
                 true,
-                "Earn the other five by completing quests.",
+                "Feed every pet. Neglect can be permanent.",
             );
             button = format!("Choose {} as my main pet", names::label(k));
         }
@@ -521,7 +521,7 @@ impl<'a> Paper<'a> {
                     hover() == 30 + i as u32,
                 );
                 let tile_seed = if !locked {
-                    s.profile.map_or(0, |p| p.seed)
+                    s.profile.map_or(0, |p| journal::seed(k, p.seed))
                 } else {
                     0
                 };

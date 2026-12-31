@@ -381,7 +381,10 @@ pub(super) unsafe fn tick(h: Handle) {
     g.last = Instant::now();
     let prev = g.runner;
     let s = state();
-    let speed = progress::speed(s.kind, s.profile.map_or(0, |p| p.seed));
+    let speed = progress::speed(
+        s.kind,
+        s.profile.map_or(0, |p| journal::seed(s.kind, p.seed)),
+    );
     let done = g.advance(dt, speed);
     let at = g.runner;
     if done {

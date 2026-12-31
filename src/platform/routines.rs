@@ -140,6 +140,9 @@ fn recall(p: &Path, k: Species, day: u32) -> Memory {
         last,
     }
 }
+pub(super) fn forget(k: Species) {
+    RECENT.with(|v| v.borrow_mut()[k as usize] = None);
+}
 pub(super) fn memory(k: Species) -> Memory {
     let day = progress::today();
     RECENT.with(|cache| {

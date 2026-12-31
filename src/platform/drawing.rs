@@ -45,7 +45,9 @@ impl Surface {
             return None;
         }
         let s = super::state();
-        let seed = s.profile.map_or(0, |p| p.seed);
+        let seed = s
+            .profile
+            .map_or(0, |p| super::journal::seed(s.kind, p.seed));
         scaled_pet_styled(
             pose,
             side as usize,
@@ -169,7 +171,9 @@ pub unsafe fn present_as(
     kind: crate::sprite::Species,
     sparkle: u8,
 ) -> bool {
-    let seed = super::state().profile.map_or(0, |p| p.seed);
+    let seed = super::state()
+        .profile
+        .map_or(0, |p| super::journal::seed(kind, p.seed));
     let slot = if matches!(pose, Pose::Ball | Pose::BallRoll(_)) {
         &BALL_SURFACE
     } else {

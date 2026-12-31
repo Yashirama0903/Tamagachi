@@ -250,7 +250,7 @@ impl Paper<'_> {
                 }
             }
         }
-        let seed = s.profile.map_or(0, |p| p.seed);
+        let seed = s.profile.map_or(0, |p| journal::seed(s.kind, p.seed));
         self.portrait(s.kind, seed, if tall { 245 } else { 222 }, floor - 44, 1);
     }
     unsafe fn chip(&self, b: Button, label: &str, bg: u32, fg: u32, size: i32) {
@@ -316,7 +316,14 @@ impl Paper<'_> {
     }
     unsafe fn care_card(&self, s: State) {
         self.text(16, 6, 161, 23, TEXT, true, false, &names::label(s.kind));
-        let hint = if s.save_error {
+        let urgent = if s.care.full == 0 {
+            life::countdown(s.kind)
+        } else {
+            None
+        };
+        let hint = if let Some(ref msg) = urgent {
+            msg.as_str()
+        } else if s.save_error {
             "Save unavailable · session only"
         } else if s.note.is_empty() && s.paused {
             "Motion paused"

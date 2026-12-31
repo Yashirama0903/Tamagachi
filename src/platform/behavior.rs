@@ -202,7 +202,7 @@ pub(super) fn may_roam(s: State) -> bool {
 pub(super) unsafe fn idle(k: Species, at: Point, side: i32, mobile: bool) -> Choice {
     use drive::Intent::{Explore, Favorite, Groom, Inspect, Nap, Run};
     let s = state();
-    let seed = s.profile.map_or(0, |p| p.seed);
+    let seed = s.profile.map_or(0, |p| journal::seed(k, p.seed));
     let m = routines::memory(k);
     let c = care(k);
     let t = now();

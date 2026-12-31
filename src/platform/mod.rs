@@ -6,6 +6,7 @@ mod desktop;
 mod focus;
 mod friends;
 mod journal;
+mod life;
 use friends::social;
 const SOCIAL: usize = 10;
 mod meadow;
@@ -241,7 +242,7 @@ unsafe fn arm(h: Handle) {
         _ => {
             let shiny = s
                 .profile
-                .is_some_and(|p| crate::sprite::is_shiny(p.seed, s.kind));
+                .is_some_and(|p| crate::sprite::is_shiny(journal::seed(s.kind, p.seed), s.kind));
             if shiny {
                 480
             } else {
@@ -482,6 +483,10 @@ unsafe fn choose(h: Handle, kind: Species) {
 }
 unsafe fn act(h: Handle, action: Action) {
     social::cancel();
+    if life::expired(state().kind) {
+        life::check(h);
+        return;
+    }
     if state().hidden {
         show(h, true)
     }
@@ -493,7 +498,7 @@ unsafe fn act(h: Handle, action: Action) {
     let mut msg = care.apply(action);
     if !skip {
         routines::record(action);
-        progress::reward(&mut care, p.active, p.seed, action);
+        progress::reward(&mut care, p.active, journal::seed(p.active, p.seed), action);
         if p.record(action, care, progress::today()) {
             msg = "New pet unlocked! Open Pets.";
         } else if before < progress::REVEAL_BOND && care.bond >= progress::REVEAL_BOND {
@@ -603,7 +608,7 @@ unsafe fn animate(h: Handle) {
     }
     let shiny = s
         .profile
-        .is_some_and(|p| crate::sprite::is_shiny(p.seed, s.kind));
+        .is_some_and(|p| crate::sprite::is_shiny(journal::seed(s.kind, p.seed), s.kind));
     if shiny {
         edit(|s| s.sparkle = s.sparkle.wrapping_add(1) % 6);
     }
@@ -772,6 +777,10 @@ unsafe fn command(h: Handle, id: u32) {
         fetch::stop();
     }
     match id {
+        86 => {
+            life::memorial(h);
+            return;
+        }
         85 => {
             if let Some(p) = state().profile {
                 let k = state().detail.filter(|&k| p.allowed(k)).unwrap_or(p.active);
@@ -1045,6 +1054,8 @@ unsafe fn build_menu(s: State) -> Handle {
         item(0, 0x800, "");
         item(24, 0, "&Care and stats");
         item(25, 0, "&Pets and quests");
+        item(85, 0, "Pet &journal and friendships");
+        item(86, 0, "Memorial");
         item(28, 0, "Rename pet…");
         item(0, 0x800, "");
         item(18, 0, "&Roam now");
@@ -1149,7 +1160,9 @@ unsafe extern "system" fn window(h: Handle, msg: u32, wp: usize, lp: isize) -> i
             CLOCK => focus::tick(h),
             HABITS => {
                 SetTimer(h, HABITS, 180000, 0);
-                routines::check(h);
+                if !life::check(h) {
+                    routines::check(h);
+                }
             }
             END_FETCH => fetch::stop(),
             DRAG => {

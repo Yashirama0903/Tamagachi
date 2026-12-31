@@ -179,6 +179,7 @@ fn live_overlay() {
             assert_eq!(GetMenuState(popup, id, 0), 0);
         }
         assert_eq!(GetMenuState(popup, 70, 0), u32::MAX);
+        assert_eq!(GetMenuState(popup, 86, 0), 0);
         DestroyMenu(popup);
         let home = pos(h);
         // Move the hit test away from the notification corner. Windows

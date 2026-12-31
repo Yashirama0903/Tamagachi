@@ -86,6 +86,27 @@ impl Genome {
 extern "system" {
     fn CoCreateGuid(id: *mut [u32; 4]) -> i32;
 }
+pub fn hatch(k: Species, household: u32, t: u64) -> Result<String, ()> {
+    let mut words = [0; 4];
+    if unsafe { CoCreateGuid(&mut words) } != 0 {
+        return Err(());
+    }
+    let [a, b, c, d] = words;
+    let seed = a ^ d;
+    let slot = k as u8;
+    let g = Genome::founder(
+        k,
+        seed,
+        std::array::from_fn(|i| words[i / 4].to_be_bytes()[i % 4]),
+    );
+    Ok(format!(
+        "DELETE FROM identity_v1 WHERE slot={slot};
+    INSERT INTO identity_v1 VALUES({slot},{seed},{a},{b},{c},{d},{},{},{t});
+    INSERT OR REPLACE INTO hatchlings VALUES({slot},{household},{seed});",
+        g.packed(),
+        g.checksum()
+    ))
+}
 impl GeneRepository for Path {
     fn founders(&self, seed: u32) -> Result<[Genome; 6], ()> {
         let mut result = Species::ALL.map(|k| Genome::founder(k, seed, [0; 16]));
@@ -96,7 +117,11 @@ impl GeneRepository for Path {
                 "SELECT seed,id0,id1,id2,id3,loci,checksum FROM identity_v1 WHERE slot={slot}"
             );
             if let Some([old, a, b, c, d, loci, check]) = run::<7>(self, &q)? {
-                if old != seed as u64 || [a, b, c, d].iter().any(|&n| n > u32::MAX as u64) {
+                if old != seed as u64 {
+                    if old>u32::MAX as u64 || run::<1>(self,&format!("SELECT seed FROM hatchlings WHERE slot={slot} AND household={seed}"))?!=Some([old]) {return Err(())}
+                    *g = Genome::founder(g.kind, old as u32, [0; 16]);
+                }
+                if [a, b, c, d].iter().any(|&n| n > u32::MAX as u64) {
                     return Err(());
                 }
                 g.id = std::array::from_fn(|i| ([a, b, c, d][i / 4] as u32).to_be_bytes()[i % 4]);
