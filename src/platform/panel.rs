@@ -1,8 +1,14 @@
 //! Compact non-activating care panel. Drawing and hit tests share 96 DPI coordinates.
 use super::*;
 mod cards;
+mod glass;
 pub(super) use cards::PRESETS;
-thread_local! {static HOVER:Cell<u32>=const {Cell::new(0)};}
+use glass::{INK, MINT, MUTED, TILE, WHITE};
+
+thread_local! {
+    static HOVER:Cell<u32>=const {Cell::new(0)};
+    static GLINT:Cell<i32>=const {Cell::new(0)};
+}
 fn hover() -> u32 {
     HOVER.with(Cell::get)
 }
@@ -20,9 +26,6 @@ extern "system" {
 use std::ffi::c_void;
 pub const WIDTH: i32 = 336;
 pub const HEIGHT: i32 = 284;
-const INK: u32 = 0x30253c;
-const PAPER: u32 = 0xfffaf0;
-const GREEN: u32 = 0x087262;
 #[link(name = "gdi32")]
 extern "system" {
     fn SetBkMode(dc: Handle, mode: i32) -> i32;
@@ -53,14 +56,35 @@ extern "system" {
 extern "system" {
     fn DrawTextW(dc: Handle, text: *const u16, n: i32, rect: *mut Rect, flags: u32) -> i32;
 }
-struct Paper {
+struct Paper<'a> {
+    dib: &'a DibCache,
+    width: usize,
+    height: usize,
     dc: Handle,
     dpi: u32,
 }
 fn rgb(color: u32) -> u32 {
     (color << 8).swap_bytes()
 }
-impl Paper {
+impl<'a> Paper<'a> {
+    fn from_dib(dib: &'a DibCache, dpi: u32) -> Self {
+        Self {
+            dc: dib.dc,
+            dpi,
+            dib,
+            width: dib.w as usize,
+            height: dib.h as usize,
+        }
+    }
+    // Called only inside the exclusive DIB cache borrow. Finish pending GDI
+    // operations before a CPU drawing pass and bound the slice to that pass.
+    unsafe fn with_pixels(&self, paint: impl FnOnce(&mut [u32])) {
+        GdiFlush();
+        paint(std::slice::from_raw_parts_mut(
+            self.dib.bits,
+            self.width * self.height,
+        ));
+    }
     fn px(&self, v: i32) -> i32 {
         scale(v, self.dpi)
     }
@@ -182,16 +206,16 @@ impl Paper {
         } else {
             0
         };
-        let shiny = crate::sprite::is_shiny(seed, k);
+        let shiny = unlocked && crate::sprite::is_shiny(seed, k);
         let coat = crate::sprite::pattern(seed, k).label();
-        self.rect(16, 53, 304, 101, 15, 0xffeed0);
+        self.lens(16, 53, 304, 101, 23, TILE, false);
         self.portrait(k, seed, 21, 54, 2);
         let title = if shiny {
             format!("{} ★", names::label(k))
         } else {
             names::label(k)
         };
-        self.text(127, 63, 182, 19, INK, true, false, &title);
+        self.text(127, 63, 182, 19, WHITE, true, false, &title);
         let subtitle = if unlocked && shiny {
             format!("{} · {} · Shiny {}", k.label(), nature.name, coat)
         } else if unlocked {
@@ -204,19 +228,19 @@ impl Paper {
             93,
             186,
             14,
-            if shiny { 0xb56b00 } else { GREEN },
+            if shiny { 0xffd38a } else { MINT },
             true,
             false,
             &subtitle,
         );
         if s.profile.is_none_or(|p| p.allowed(k)) {
-            self.rect(126, 120, 145, 26, 12, 0xfffaf0);
+            self.lens(126, 120, 145, 26, 13, INK, hover() == 28);
             self.text(
                 126,
                 121,
                 145,
                 13,
-                GREEN,
+                MINT,
                 true,
                 true,
                 if s.profile.is_none() {
@@ -226,9 +250,9 @@ impl Paper {
                 },
             );
         } else {
-            self.text(127, 119, 180, 13, 0x755538, false, false, "Locked");
+            self.text(127, 119, 180, 13, MUTED, false, false, "Locked");
         }
-        self.text(12, 155, 312, 13, INK, false, true, nature.description);
+        self.text(12, 155, 312, 13, WHITE, false, true, nature.description);
         let mut button = String::new();
         if s.save_error {
             self.text(
@@ -236,7 +260,7 @@ impl Paper {
                 185,
                 312,
                 13,
-                0x963430,
+                0xffbabb,
                 true,
                 true,
                 "Save unavailable. Please try again.",
@@ -244,17 +268,17 @@ impl Paper {
             button = "Try again".into();
         } else if let Some(p) = s.profile {
             if let Some(q) = p.quest(k, progress::today()).filter(|q| !q.done()) {
-                self.text(12, 182, 312, 13, INK, true, true, q.help);
-                self.rect(24, 218, 288, 10, 5, 0xe6ded5);
+                self.text(12, 182, 312, 13, WHITE, true, true, q.help);
+                self.rect(24, 218, 288, 10, 5, TILE);
                 if q.count > 0 {
-                    self.rect(24, 218, (288 * q.count / q.goal) as i32, 10, 5, GREEN);
+                    self.rect(24, 218, (288 * q.count / q.goal) as i32, 10, 5, MINT);
                 }
                 self.text(
                     12,
                     232,
                     312,
                     14,
-                    GREEN,
+                    MINT,
                     true,
                     true,
                     &format!(
@@ -268,15 +292,15 @@ impl Paper {
             } else {
                 if k == s.kind && s.care.bond >= progress::REVEAL_BOND {
                     let (name, info) = progress::TRAITS[progress::secret(p.seed, k)];
-                    self.text(12, 172, 312, 14, GREEN, true, true, name);
-                    self.text(12, 190, 312, 13, INK, false, true, info);
+                    self.text(12, 172, 312, 14, MINT, true, true, name);
+                    self.text(12, 190, 312, 13, WHITE, false, true, info);
                 } else {
                     self.text(
                         12,
                         183,
                         312,
                         13,
-                        0x67566e,
+                        MUTED,
                         true,
                         true,
                         if k != s.kind {
@@ -291,7 +315,7 @@ impl Paper {
                     206,
                     312,
                     12,
-                    GREEN,
+                    MINT,
                     true,
                     true,
                     &format!(
@@ -312,7 +336,7 @@ impl Paper {
                 180,
                 316,
                 14,
-                INK,
+                WHITE,
                 true,
                 true,
                 "Your main pet is permanent.",
@@ -322,7 +346,7 @@ impl Paper {
                 199,
                 316,
                 13,
-                INK,
+                WHITE,
                 false,
                 true,
                 "Earn the other five by completing quests.",
@@ -330,29 +354,38 @@ impl Paper {
             button = format!("Choose {} as my main pet", names::label(k));
         }
         if !button.is_empty() {
-            self.rect(18, 227, 300, 38, 13, GREEN);
-            self.text(18, 232, 300, 15, 0xffffff, true, true, &button);
+            self.lens(18, 227, 300, 38, 19, MINT, hover() == 26);
+            self.text(18, 232, 300, 15, INK, true, true, &button);
         }
     }
     unsafe fn button(&self, x: i32, y: i32, w: i32, label: &str, primary: bool) {
-        self.rect(x, y, w, 36, 13, if primary { GREEN } else { 0xe6eee9 });
+        self.lens(
+            x,
+            y,
+            w,
+            36,
+            18,
+            if primary { MINT } else { TILE },
+            if primary {
+                matches!(hover(), 10 | 12 | 13)
+            } else {
+                hover() == 20
+            },
+        );
         self.text(
             x,
             y + 5,
             w,
             15,
-            if primary { 0xffffff } else { INK },
+            if primary { INK } else { WHITE },
             true,
             true,
             label,
         )
     }
     unsafe fn special(&self, s: State) {
-        let h = page_height(s);
-        self.rect(0, 0, WIDTH, h, 20, INK);
-        self.rect(2, 2, WIDTH - 4, h - 6, 18, PAPER);
-        self.rect(288, 12, 34, 34, 17, 0xeee7dc);
-        self.text(288, 12, 34, 22, INK, false, true, "×");
+        self.lens(288, 12, 34, 34, 17, TILE, hover() == 20);
+        self.text(288, 12, 34, 22, WHITE, false, true, "×");
         match s.page {
             Page::Ask(id) => {
                 let (title, label) = match id {
@@ -367,43 +400,39 @@ impl Paper {
                     12 => ("Up for our usual game?", "Play fetch"),
                     _ => ("Time for a little snooze?", "Take a nap"),
                 };
-                self.text(18, 12, 266, 18, GREEN, true, false, title);
+                self.text(18, 12, 266, 18, MINT, true, false, title);
                 self.button(16, 55, 178, label, true);
                 self.button(202, 55, 118, "Later", false);
             }
             _ => {}
         }
     }
-    unsafe fn paint(&self, s: State, pixels: &mut [u32]) {
+    unsafe fn paint(&self, s: State) {
         if cards::height(s).is_some() {
-            self.cards(s, pixels);
+            self.cards(s);
             return;
         }
+        self.backdrop();
         if s.page != Page::Care {
             self.special(s);
             return;
         }
         if s.game.is_some() {
-            self.rect(0, 0, WIDTH, 62, 18, INK);
-            self.rect(2, 2, WIDTH - 4, 56, 16, PAPER);
-            self.text(16, 4, 262, 16, GREEN, true, false, "Grab the red ball");
+            self.text(16, 4, 262, 16, MINT, true, false, "Grab the red ball");
             self.text(
                 16,
                 27,
                 265,
                 13,
-                INK,
+                WHITE,
                 false,
                 false,
                 "Drag to place it or flick to throw farther.",
             );
-            self.rect(288, 12, 34, 34, 17, 0xeee7dc);
-            self.text(288, 12, 34, 22, INK, false, true, "×");
+            self.lens(288, 12, 34, 34, 17, TILE, hover() == 20);
+            self.text(288, 12, 34, 22, WHITE, false, true, "×");
             return;
         }
-        let height = page_height(s);
-        self.rect(0, 0, WIDTH, height, 21, INK);
-        self.rect(2, 2, WIDTH - 4, height - 6, 19, PAPER);
         let first = s.profile.is_none();
         if s.picker {
             let title = if s.detail.is_some() {
@@ -418,29 +447,29 @@ impl Paper {
                 9,
                 if first { 265 } else { 162 },
                 20,
-                INK,
+                WHITE,
                 true,
                 false,
                 title,
             );
             if !first || s.detail.is_some() {
-                self.rect(198, 13, 76, 31, 15, 0xd4f1e2);
-                self.text(198, 16, 76, 14, GREEN, true, true, "Back");
+                self.lens(198, 13, 76, 31, 16, TILE, hover() == 25);
+                self.text(198, 16, 76, 14, MINT, true, true, "Back");
             }
         }
-        self.rect(288, 12, 34, 34, 17, 0xeee7dc);
-        self.text(288, 12, 34, 22, INK, false, true, "×");
+        self.lens(288, 12, 34, 34, 17, TILE, hover() == 20);
+        self.text(288, 12, 34, 22, WHITE, false, true, "×");
         if s.picker {
             if let Some(k) = s.detail {
                 self.detail(s, k);
                 return;
             }
             let caption = if let Some(p) = s.profile {
-                format!("Earn pets with {} · Main pet", names::label(p.main))
+                format!("Complete quests with {}.", names::label(p.main))
             } else {
                 "Preview a pet before you choose.".into()
             };
-            self.text(18, 44, 303, 13, 0x66556a, false, false, &caption);
+            self.text(18, 44, 303, 13, MUTED, false, false, &caption);
             let day = progress::today();
             for (i, k) in Species::ALL.into_iter().enumerate() {
                 let x = 16 + i as i32 % 3 * 104;
@@ -462,20 +491,20 @@ impl Paper {
                         format!("{} {}/{}", q.name, q.count, q.goal)
                     }
                 };
-                self.rect(x, y, 96, 93, 12, if active { GREEN } else { 0xe6ded5 });
-                self.rect(
-                    x + 2,
-                    y + 2,
-                    92,
-                    89,
-                    10,
+                self.lens(
+                    x,
+                    y,
+                    96,
+                    93,
+                    22,
                     if active {
-                        0xd4f1e2
+                        0x12655e
                     } else if locked {
-                        0xf1edf3
+                        INK
                     } else {
-                        0xfff4de
+                        TILE
                     },
+                    hover() == 30 + i as u32,
                 );
                 let tile_seed = if !locked {
                     s.profile.map_or(0, |p| p.seed)
@@ -484,20 +513,20 @@ impl Paper {
                 };
                 self.portrait(k, tile_seed, x + 24, y + 3, 1);
                 if locked {
-                    self.rect(x + 77, y + 9, 10, 12, 5, 0x776381);
-                    self.rect(x + 79, y + 11, 6, 8, 3, 0xf1edf3);
-                    self.rect(x + 75, y + 15, 14, 10, 3, 0x776381);
-                    self.rect(x + 81, y + 18, 2, 4, 1, PAPER);
+                    self.rect(x + 77, y + 9, 10, 12, 5, 0xc9c9ea);
+                    self.rect(x + 79, y + 11, 6, 8, 3, INK);
+                    self.rect(x + 75, y + 15, 14, 10, 3, 0xc9c9ea);
+                    self.rect(x + 81, y + 18, 2, 4, 1, INK);
                 } else if crate::sprite::is_shiny(tile_seed, k) {
-                    self.text(x + 74, y + 5, 16, 14, 0xd48b00, true, true, "★");
+                    self.text(x + 74, y + 5, 16, 14, 0xffd38a, true, true, "★");
                 }
-                self.text(x, y + 48, 96, 14, INK, true, true, k.label());
+                self.text(x, y + 48, 96, 14, WHITE, true, true, k.label());
                 self.text(
                     x,
                     y + 67,
                     96,
                     12,
-                    if locked { 0x6a5179 } else { GREEN },
+                    if locked { MUTED } else { MINT },
                     true,
                     true,
                     &caption,
@@ -776,8 +805,8 @@ pub(super) unsafe fn landscape(h: Handle, r: Rect, scene: &meadow::Scene, profil
                 // Render static chrome once into the DIB on a zeroed background and extract non-zero pixels.
                 let total = (w * height) as usize;
                 std::ptr::write_bytes(dib.bits, 0, total);
-                let paper = Paper { dc: dib.dc, dpi };
-                paper.rect(11, 11, 144, 28, 14, 0x242439);
+                let paper = Paper::from_dib(&dib, dpi);
+                paper.lens(11, 11, 144, 28, 14, TILE, false);
                 for x in [22, 26] {
                     for y in [20, 24, 28] {
                         paper.rect(x, y, 2, 2, 1, 0xbfb8d4);
@@ -795,7 +824,7 @@ pub(super) unsafe fn landscape(h: Handle, r: Rect, scene: &meadow::Scene, profil
                 );
                 let logical_w = (w * 96 + dpi as i32 / 2) / dpi as i32;
                 let footer = (height * 96 + dpi as i32 / 2) / dpi as i32 - biome::FOOT;
-                paper.rect(logical_w - 40, 11, 28, 28, 14, 0x242439);
+                paper.lens(logical_w - 40, 11, 28, 28, 14, TILE, false);
                 paper.text(logical_w - 40, 11, 28, 18, 0xfff3d7, false, true, "×");
                 paper.rect(14, footer + 14, 8, 8, 4, 0xffcf68);
                 paper.text(29, footer + 6, 99, 14, 0xfff3d7, true, false, &active_name);
@@ -861,7 +890,9 @@ pub(super) unsafe fn landscape(h: Handle, r: Rect, scene: &meadow::Scene, profil
                     row[m..inner_l].fill(0xff262336);
                     row[inner_r..m_end].fill(0xff262336);
                     if sy >= 164 {
-                        row[inner_l..inner_r].fill(0xff242439);
+                        let shade =
+                            glass::mix(0x38496a, 0x191d36, ((sy - 164) as f32 / 22.).min(1.));
+                        row[inner_l..inner_r].fill(shade | 0xff000000);
                     } else {
                         let src_row = &scene.pixels[(sy * W) as usize..((sy + 1) * W) as usize];
                         for x in inner_l..inner_r {
@@ -928,12 +959,10 @@ pub unsafe fn paint(h: Handle) {
         }
         let total = (w * height) as usize;
         std::ptr::write_bytes(dib.bits, 0, total);
-        Paper { dc: dib.dc, dpi }.paint(s, std::slice::from_raw_parts_mut(dib.bits, total));
+        Paper::from_dib(&dib, dpi).paint(s);
         GdiFlush();
         for c in std::slice::from_raw_parts_mut(dib.bits, total) {
-            if *c != 0 {
-                *c |= 0xff000000;
-            }
+            *c = glass::compose(*c);
         }
         #[cfg(test)]
         if let Ok(folder) = std::env::var("TAMAGACHI_PREVIEW") {
@@ -995,7 +1024,10 @@ pub unsafe extern "system" fn proc(h: Handle, msg: u32, wp: usize, lp: isize) ->
                 command(s.owner, id);
             } else {
                 SetCursor(LoadCursorW(0, if id == 0 { 32512 } else { 32649 }));
-                if cards::height(s).is_some() && HOVER.with(|v| v.replace(id)) != id {
+                // Quantize the highlight to avoid repainting for every pixel.
+                let band = x.div_euclid(24);
+                let moved = id != 0 && GLINT.with(|v| v.replace(band)) != band;
+                if HOVER.with(|v| v.replace(id)) != id || moved {
                     TrackMouseEvent(&mut Tracking {
                         size: size_of::<Tracking>() as u32,
                         flags: 2,
@@ -1097,4 +1129,33 @@ pub unsafe fn close() {
         s.note = ""
     });
     layer(s.owner);
+}
+
+#[test]
+fn cards_render_with_transparency_at_common_display_scales() {
+    unsafe {
+        let mut dib = DibCache::empty();
+        for dpi in [96, 120, 144, 192] {
+            for page in [Page::Care, Page::Timer, Page::Alarm, Page::Ask(10)] {
+                let s = State {
+                    page,
+                    ..State::default()
+                };
+                let w = scale(WIDTH, dpi);
+                let h = scale(page_height(s), dpi);
+                assert!(dib.ensure(w, h));
+                let paper = Paper::from_dib(&dib, dpi);
+                paper.with_pixels(|buf| buf.fill(0));
+                paper.paint(s);
+                paper.with_pixels(|buf| {
+                    assert_eq!(buf.len(), (w * h) as usize);
+                    for i in [0, w - 1, w * (h - 1), w * h - 1] {
+                        assert_eq!(buf[i as usize], 0);
+                    }
+                    assert!(buf.iter().any(|&p| glass::compose(p) >> 24 == 239));
+                    assert!(buf.iter().any(|&p| glass::compose(p) >> 24 == 255));
+                });
+            }
+        }
+    }
 }

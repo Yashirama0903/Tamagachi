@@ -1,13 +1,9 @@
 //! Night sky panels. Paint and hit testing share the same button bounds.
 use super::*;
 
-const BASE: u32 = 0x151c30;
-const TEXT: u32 = 0xf6f8ff;
-const MUTED: u32 = 0xbcc9e2;
-const MINT: u32 = 0x81eed3;
+use super::glass::{mix, INK as BASE, MINT, WHITE as TEXT};
 const GOLD: u32 = 0xffd38a;
-const TILE: u32 = 0x26314b;
-const TRACK: u32 = 0x303b55;
+const TRACK: u32 = 0x19233d;
 
 pub(super) fn height(s: State) -> Option<i32> {
     match s.page {
@@ -84,18 +80,9 @@ pub(super) fn hit(s: State, x: i32, y: i32) -> u32 {
         .find(|b| b.contains(x, y))
         .map_or(0, |b| b.0)
 }
-fn mix(a: u32, b: u32, t: f32) -> u32 {
-    let channel = |shift: u32| {
-        let x = ((a >> shift) & 255) as f32;
-        let y = ((b >> shift) & 255) as f32;
-        ((x + (y - x) * t).round() as u32) << shift
-    };
-    channel(0) | channel(8) | channel(16)
-}
-
 // Draw directly into the layered bitmap before any GDI calls. The clock
 // updates once a second, and needs no separate animation timer.
-impl Paper {
+impl Paper<'_> {
     fn sky(&self, pixels: &mut [u32], s: State) {
         let w = self.px(WIDTH) as usize;
         let h = pixels.len() / w;
@@ -134,7 +121,7 @@ impl Paper {
             let y = (iy as f32 + 0.5) / scale;
             let dy = (22. - y.min((h as f32 / scale) - y)).max(0.);
             let t = (y / horizon).min(1.);
-            let sky = mix(0x202b50, 0x846ca9, t * t);
+            let sky = mix(0x263467, 0xbc8ade, t * t);
             for (ix, out) in row.iter_mut().enumerate() {
                 let x = (ix as f32 + 0.5) / scale;
                 let dx = (22. - x.min(WIDTH as f32 - x)).max(0.);
@@ -142,12 +129,12 @@ impl Paper {
                 if edge < 0. {
                     continue;
                 }
-                let mut color = BASE;
+                let mut color = glass::light(x, y);
                 if y < horizon {
                     let [near, low, mid, far] = ridges[(x / 3.) as usize];
                     let v = ((horizon - y) / 3.).floor();
                     color = if v < near {
-                        BASE
+                        color
                     } else if v < low {
                         0x293352
                     } else if v < mid {
@@ -165,7 +152,8 @@ impl Paper {
                     let (a, b) = (x - 168., y - 129.);
                     let r = (a * a + b * b).sqrt();
                     if r < 64.5 {
-                        color = 0x19233e;
+                        color = mix(glass::light(x, y), 0x101a32, 0.60);
+                        color = mix(color, accent, 0.15 * (r / 64.5).powi(6));
                     } else if r < 73. {
                         let sweep =
                             a.atan2(-b).rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU;
@@ -174,11 +162,7 @@ impl Paper {
                         color = mix(color, stroke, (3.5 - (r - 68.).abs()).clamp(0., 1.));
                     }
                 }
-                *out = if edge >= 1. {
-                    color
-                } else {
-                    mix(0x536181, color, edge)
-                };
+                *out = glass::edge(color, edge, x, y, scale);
             }
         }
     }
@@ -271,13 +255,11 @@ impl Paper {
     }
     unsafe fn chip(&self, b: Button, label: &str, bg: u32, fg: u32, size: i32) {
         let Button(id, x, y, w, h) = b;
-        let bg = if hover() == id {
-            mix(bg, 0xffffff, 0.16)
-        } else {
-            bg
-        };
-        self.rect(x, y, w, h, 11, mix(bg, 0xffffff, 0.12));
-        self.rect(x + 1, y + 1, w - 2, h - 2, 10, bg);
+        let radius = if w == 70 && h == 68 { 21 } else { h / 2 };
+        self.lens(x, y, w, h, radius, bg, hover() == id);
+        if label.is_empty() {
+            return;
+        }
         self.text(
             x + 3,
             y + (h - size - 9) / 2,
@@ -289,8 +271,8 @@ impl Paper {
             label,
         );
     }
-    pub(super) unsafe fn cards(&self, s: State, pixels: &mut [u32]) {
-        self.sky(pixels, s);
+    pub(super) unsafe fn cards(&self, s: State) {
+        self.with_pixels(|pixels| self.sky(pixels, s));
         self.forest(s);
         self.chip(CLOSE, "×", TILE, TEXT, 21);
         match s.page {
@@ -336,6 +318,10 @@ impl Paper {
         self.text(16, 6, 161, 23, TEXT, true, false, &names::label(s.kind));
         let hint = if s.save_error {
             "Save unavailable · session only"
+        } else if s.note.is_empty() && s.paused {
+            "Motion paused"
+        } else if s.note.is_empty() && s.stay {
+            "Staying in place"
         } else if s.note.is_empty() {
             behavior::hint(s.kind, s.care)
         } else {
@@ -357,6 +343,7 @@ impl Paper {
         );
         self.chip(CARE[0], "Traits", 0x393756, 0xdecfff, 14);
         self.chip(CARE[1], "Pets ›", 0x234654, MINT, 14);
+        self.lens(12, 105, 312, 123, 20, BASE, false);
         let c = s.care;
         for (i, (label, n, tint)) in [
             ("Fullness", c.full, GOLD),
@@ -369,13 +356,13 @@ impl Paper {
         .enumerate()
         {
             let y = 111 + 23 * i as i32;
-            self.text(18, y, 72, 14, TEXT, false, false, label);
+            self.text(24, y, 72, 14, TEXT, false, false, label);
             self.rect(96, y + 8, 179, 7, 4, TRACK);
             if n > 0 {
                 let filled = (179 * n as i32 / 100).max(3);
                 self.rect(96, y + 8, filled, 7, 4, tint);
             }
-            self.text(280, y, 40, 14, tint, true, true, &n.to_string());
+            self.text(276, y, 40, 14, tint, true, true, &n.to_string());
         }
         for (i, (label, tint)) in [
             ("Meal", GOLD),
@@ -387,11 +374,21 @@ impl Paper {
         .enumerate()
         {
             let b = CARE[2 + i];
-            self.chip(b, "", mix(BASE, tint, 0.14), TEXT, 14);
+            self.chip(b, "", mix(BASE, tint, 0.30), TEXT, 14);
             self.icon(b.1 + 35, b.2 + 21, i);
             self.text(b.1, b.2 + 38, 70, 14, TEXT, true, true, label);
         }
-        self.chip(CARE[6], "Roam now", MINT, BASE, 14);
+        self.chip(
+            CARE[6],
+            if s.paused || s.stay {
+                "Resume"
+            } else {
+                "Roam now"
+            },
+            MINT,
+            BASE,
+            14,
+        );
         self.chip(
             CARE[10],
             if s.on_top {
