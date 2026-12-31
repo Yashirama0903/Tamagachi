@@ -11,9 +11,7 @@ struct Friend {
     pose: Pose,
     side: i32,
     sparkle: u8,
-    turn: u32,
     hold: Option<Grab>,
-    step: Point,
     visit: Option<behavior::Visit>,
 }
 
@@ -303,7 +301,6 @@ pub(super) unsafe fn selected(previous: Species, kind: Species) {
     save(kind, None);
     KillTimer(f.h, DRAG);
     f.kind = previous;
-    f.turn = 0;
     let to = route::safe(
         origin(there, state().side),
         monitor(there).work,
@@ -326,81 +323,35 @@ unsafe fn tick(mut f: Friend) {
     let mid = center(cur, f.side);
     let work = monitor(mid).work;
     let mut at = route::safe(cur, work, f.side);
-    let (next, delay) = match f.pose {
-        Pose::Act(a, i, r) if i < 15 => (Pose::Act(a, i + 1, r), a.delay()),
-        Pose::Hungry(i) if i < 4 => (Pose::Hungry(i + 1), 320),
-        Pose::Nap(i) if i < 7 => (Pose::Nap(i + 1), 420),
-        Pose::Wag(i) if i < 7 => (Pose::Wag(i + 1), 128),
-        Pose::Bounce(i) if i < 9 => (Pose::Bounce(i + 1), 86),
-        Pose::Trot(i, _) if !social::playing() && !s.stay && f.visit.is_some() => {
-            let (p, gait) = f.visit.unwrap().step(at, f.side, work, cursor(), i, f.h);
-            at = p;
-            (
-                gait,
-                match gait {
-                    Pose::Act(a, ..) => a.delay(),
-                    _ => 92,
-                },
-            )
+    let mobile = !s.stay
+        && !s.panel_open
+        && !s.modal
+        && s.grab.is_none()
+        && s.game.is_none()
+        && !social::playing();
+    let next = match (f.pose, f.visit) {
+        (Pose::Trot(i, _), Some(v)) if mobile => {
+            let (next, gait) = v.step(at, f.side, work, cursor(), i, f.h);
+            at = next;
+            gait
         }
-        Pose::Groom(g, i) if i < 15 => (Pose::Groom(g, i + 1), 130),
-        Pose::Trot(i, _)
-            if !social::playing()
-                && !s.stay
-                && i < 20
-                && route::distance(mid, cursor()) > f.side as f64 * 0.65 =>
-        {
-            // Swept moves leave the main pet's own A* or fetch route intact.
-            let target = Point {
-                x: at.x + f.step.x,
-                y: at.y + f.step.y,
-            };
-            let end = route::flight(at, target, work, f.side);
-            if end != at && separated(end, f.side, f.h) {
-                at = end;
-                (Pose::Trot(i + 1, f.step.x > 0), 88)
-            } else {
-                (Pose::Idle, 1300)
+        (Pose::Idle, _) => match behavior::idle(f.kind, at, f.side, mobile) {
+            behavior::Choice::Stay(p) => p,
+            behavior::Choice::Go(v) => {
+                f.visit = Some(v);
+                Pose::Trot(0, false)
             }
-        }
-        Pose::Idle => {
-            let n = f.turn;
-            f.turn = f.turn.wrapping_add(1);
-            match behavior::idle(f.kind, n, at, f.side, !s.stay && !s.panel_open) {
-                behavior::Choice::Stay(p) => (
-                    p,
-                    match p {
-                        Pose::Act(a, ..) => a.delay(),
-                        Pose::Nap(_) => 420,
-                        Pose::Hungry(_) => 320,
-                        _ => 130,
-                    },
-                ),
-                behavior::Choice::Go(v) => {
-                    f.visit = Some(v);
-                    (Pose::Trot(0, false), 92)
-                }
-                behavior::Choice::Walk => {
-                    let (dx, dy) = [
-                        (2, 1),
-                        (-1, -2),
-                        (-2, 1),
-                        (1, -1),
-                        (1, 2),
-                        (-2, -1),
-                        (2, -1),
-                        (-1, 2),
-                    ][(n as usize / 4 + f.kind as usize) % 8];
-                    let pace = (f.side / 28).max(2);
-                    f.step = Point {
-                        x: dx * pace,
-                        y: dy * pace,
-                    };
-                    (Pose::Trot(0, dx > 0), 88)
-                }
-            }
-        }
-        _ => (Pose::Idle, 1800 + f.kind as u32 * 125),
+        },
+        (p, _) => behavior::next_frame(p).unwrap_or(Pose::Idle),
+    };
+    let delay = match next {
+        Pose::Act(a, ..) => a.delay(),
+        Pose::Trot(..) => 78,
+        Pose::Bounce(_) => 86,
+        Pose::Nap(_) => 420,
+        Pose::Hungry(_) => 320,
+        Pose::Idle => 1300 + f.kind as u32 * 125,
+        _ => 130,
     };
     if !matches!(next, Pose::Trot(..)) {
         f.visit = None;

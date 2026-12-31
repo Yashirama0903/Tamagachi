@@ -87,7 +87,6 @@ struct State {
     on_top: bool,
     rest_until: Option<std::time::Instant>,
     note: &'static str,
-    cycle: u32,
     visit: Option<behavior::Visit>,
     stay: bool,
     walk: u32,
@@ -190,6 +189,10 @@ unsafe fn bottom(h: Handle) {
     }
 }
 unsafe fn fullscreen(h: Handle) -> bool {
+    #[cfg(test)]
+    if tests::SIMULATE_DESKTOP.with(Cell::get) {
+        return false;
+    }
     let fg = GetForegroundWindow();
     if fg == 0
         || fg == h
@@ -428,7 +431,6 @@ unsafe fn choose(h: Handle, kind: Species) {
         s.picker = false;
         s.detail = None;
         s.note = "";
-        s.cycle = 0;
         s.visit = None;
         s.distance = 0;
         s.stroke = None;
@@ -600,16 +602,9 @@ unsafe fn animate(h: Handle) {
         edit(|s| s.sparkle = s.sparkle.wrapping_add(1) % 6);
     }
     let next = match s.pose {
-        Pose::Act(a, i, r) if i < 15 => Pose::Act(a, i + 1, r),
-        Pose::Eat(i, t) if i < 7 => Pose::Eat(i + 1, t),
-        Pose::Eat(..) => Pose::Happy,
-        Pose::Groom(g, i) if i < 15 => Pose::Groom(g, i + 1),
-        Pose::Rub(i) if i < 6 => Pose::Rub(i + 1),
-        Pose::Nap(i) if i < 7 => Pose::Nap(i + 1),
-        Pose::Wag(i) if i < 7 => Pose::Wag(i + 1),
-        Pose::Hungry(i) if i < 4 => Pose::Hungry(i + 1),
-        Pose::Bounce(i) if i < 9 => Pose::Bounce(i + 1),
-        Pose::Trot(i, right) if !social::playing() && !s.panel_open && !s.stay => {
+        Pose::Trot(i, right)
+            if !social::playing() && !s.panel_open && !s.stay && !s.modal && !fullscreen(h) =>
+        {
             let at = pos(h);
             let pt = cursor();
             let mid = center(at, s.side);
@@ -650,23 +645,17 @@ unsafe fn animate(h: Handle) {
                     return;
                 }
             }
-            edit(|s| {
-                s.care.advance(now());
-                s.cycle = s.cycle.wrapping_add(1)
-            });
-            let mobile = !s.stay
-                && !s.panel_open
-                && s.rest_until.is_none_or(|t| std::time::Instant::now() >= t);
-            match behavior::idle(s.kind, s.cycle, pos(h), s.side, mobile) {
+            edit(|s| s.care.advance(now()));
+            let mobile = s.rest_until.is_none_or(|t| std::time::Instant::now() >= t);
+            match behavior::idle(s.kind, pos(h), s.side, mobile) {
                 behavior::Choice::Stay(p) => p,
-                behavior::Choice::Walk => roam(h),
                 behavior::Choice::Go(v) => {
                     edit(|s| s.visit = Some(v));
                     Pose::Trot(0, false)
                 }
             }
         }
-        _ => Pose::Idle,
+        other => behavior::next_frame(other).unwrap_or(Pose::Idle),
     };
     pose(h, next)
 }

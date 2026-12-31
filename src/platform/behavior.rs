@@ -2,6 +2,7 @@
 //! the shared route used for long walks and fetch. No pointer history is saved.
 use super::*;
 use routines::Memory;
+pub(super) mod drive;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Temper {
@@ -82,13 +83,13 @@ pub(super) fn care(k: Species) -> Care {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Visit {
     Inspect(Point, bool),
+    Outing { goal: Point, fast: bool },
     Follow,
     Dodge(Point, bool),
 }
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Choice {
     Stay(Pose),
-    Walk,
     Go(Visit),
 }
 fn inspect(at: Point, side: i32, icons: &[Rect], clear: impl Fn(Point) -> bool) -> Option<Visit> {
@@ -160,52 +161,109 @@ fn favorite(m: Memory) -> Option<Pose> {
         _ => return None,
     })
 }
-pub(super) unsafe fn idle(k: Species, turn: u32, at: Point, side: i32, mobile: bool) -> Choice {
-    let mobile = mobile && !social::playing();
-    use Choice::*;
+// Choose an open lane rather than walking into the same wall repeatedly.
+// Each pet owns its destination. The shared route stays available to fetch.
+fn outing(at: Point, side: i32, area: Rect, fast: bool, roll: u32) -> Option<Visit> {
+    const DIRECTIONS: [(i32, i32); 8] = [
+        (2, 0),
+        (-2, 1),
+        (1, -2),
+        (0, 2),
+        (-2, 0),
+        (2, -1),
+        (-1, 2),
+        (0, -2),
+    ];
+    let span = if fast {
+        4 + (roll % 4) as i32
+    } else {
+        2 + (roll % 3) as i32
+    };
+    for distance in [span, 2, 1] {
+        for i in 0..8 {
+            let (x, y) = DIRECTIONS[(i + (roll >> 12) as usize) % 8];
+            let goal = Point {
+                x: at.x + x * distance * side / 2,
+                y: at.y + y * distance * side / 2,
+            };
+            if route::clear(at, goal, area, side) {
+                return Some(Visit::Outing { goal, fast });
+            }
+        }
+    }
+    None
+}
+
+pub(super) unsafe fn idle(k: Species, at: Point, side: i32, mobile: bool) -> Choice {
+    use drive::Intent::{Explore, Favorite, Groom, Inspect, Nap, Run};
     let s = state();
     let seed = s.profile.map_or(0, |p| p.seed);
     let m = routines::memory(k);
     let c = care(k);
-    if let Some(p) = reaction(c, m, now(), turn) {
-        return Stay(p);
+    let mobile = mobile
+        && !social::playing()
+        && !s.modal
+        && !s.panel_open
+        && !s.stay
+        && s.game.is_none()
+        && s.grab.is_none();
+    let t = now();
+    let (intent, roll) = drive::decide(k, seed, c, m, mobile, t);
+    let right = roll & 0x100 != 0;
+    if matches!(intent, Run | Explore | Inspect) {
+        let area = monitor(center(at, side)).work;
+        if intent == Inspect {
+            if let Some(v) = nearby_icon(at, side, area) {
+                return Choice::Go(v);
+            }
+        }
+        if let Some(v) = outing(at, side, area, intent == Run, roll) {
+            return Choice::Go(v);
+        }
+        return Choice::Stay(Pose::Act(Trick::Peek, 0, right));
     }
-    let pt = cursor();
-    if !s.panel_open && turn % 3 != 2 {
-        if let Some(choice) = notice(temper(k, seed), at, pt, side, mobile) {
+    if let Some(p) = reaction(c, m, t, roll) {
+        return Choice::Stay(p);
+    }
+    if !s.panel_open && roll % 3 == 1 {
+        if let Some(choice) = notice(temper(k, seed), at, cursor(), side, mobile) {
             return choice;
         }
     }
-    let step = turn % 10;
-    let round = turn / 10;
-    let offset = progress::secret(seed, k);
-    if mobile && (step == 2 || k == Species::Cat && step == 7) {
-        let area = monitor(center(at, side)).work;
-        if let Some(visit) = nearby_icon(at, side, area) {
-            return Go(visit);
-        }
-    }
-    let trick = |j| {
-        Pose::Act(
-            Trick::SOLO[(round as usize * 3 + j + offset) % 5],
-            0,
-            (turn.wrapping_add(k as u32)) % 2 == 0,
-        )
+    let signature = || match progress::nature(k).signature {
+        PoseKind::Wag => Pose::Wag(0),
+        PoseKind::Leap => Pose::Bounce(0),
+        PoseKind::Nap => Pose::Nap(0),
+        PoseKind::Watch => Pose::Act(Trick::Peek, 0, right),
     };
-    Stay(match step {
-        0 | 5 if mobile => return Walk,
-        1 => trick(0),
-        3 => trick(1),
-        7 => trick(2),
-        4 | 8 => k.groom(round * 2 + u32::from(step == 8), 0),
-        6 => favorite(m).unwrap_or(match progress::nature(k).signature {
-            PoseKind::Wag => Pose::Wag(0),
-            PoseKind::Leap => Pose::Bounce(0),
-            PoseKind::Nap => Pose::Nap(0),
-            PoseKind::Watch => Pose::Act(Trick::Peek, 0, false),
-        }),
-        9 => Pose::Blink,
-        _ => Pose::Wag(0),
+    Choice::Stay(match intent {
+        drive::Intent::Trick => Pose::Act(
+            Trick::SOLO[(roll >> 16) as usize % Trick::SOLO.len()],
+            0,
+            right,
+        ),
+        Groom => k.groom(roll >> 8, 0),
+        Nap => Pose::Nap(0),
+        Favorite => favorite(m).unwrap_or_else(signature),
+        _ if right => Pose::Blink,
+        _ => signature(),
+    })
+}
+
+// Shared local animation progression. Movement is handled by the window
+// because it also needs the current monitor and nearby pet positions.
+pub(super) fn next_frame(p: Pose) -> Option<Pose> {
+    Some(match p {
+        Pose::Act(a, i, r) if i < 15 => Pose::Act(a, i + 1, r),
+        Pose::Eat(i, t) if i < 7 => Pose::Eat(i + 1, t),
+        Pose::Eat(..) => Pose::Happy,
+        Pose::Groom(g, i) if i < 15 => Pose::Groom(g, i + 1),
+        Pose::Rub(i) if i < 6 => Pose::Rub(i + 1),
+        Pose::Nap(i) if i < 7 => Pose::Nap(i + 1),
+        Pose::Wag(i) if i < 7 => Pose::Wag(i + 1),
+        Pose::Hungry(i) if i < 4 => Pose::Hungry(i + 1),
+        Pose::Bounce(i) if i < 9 => Pose::Bounce(i + 1),
+        _ => return None,
     })
 }
 pub(super) fn toward(a: Point, b: Point, stride: i32) -> Point {
@@ -232,7 +290,30 @@ impl Visit {
     ) -> (Point, Pose) {
         let mid = center(at, side);
         let d = route::distance(mid, pt);
+        if let Self::Outing { goal, fast } = self {
+            let safe = route::safe(at, area, side);
+            if safe != at {
+                return (safe, Pose::Idle);
+            }
+            let stride = if fast { side / 6 } else { side / 14 };
+            let next = toward(at, goal, stride.max(3));
+            if d < side as f64 * 0.65
+                || !route::clear(at, next, area, side)
+                || !unsafe { friends::separated(next, side, h) }
+            {
+                return (at, Pose::Idle);
+            }
+            let pose = if next != goal {
+                Pose::Trot(i.wrapping_add(1), goal.x >= at.x)
+            } else if fast {
+                Pose::Bounce(0)
+            } else {
+                Pose::Idle
+            };
+            return (next, pose);
+        }
         let (target, right, action, limit) = match self {
+            Self::Outing { .. } => unreachable!(),
             Self::Inspect(p, r) => (p, r, Trick::Peek, 68),
             Self::Follow => {
                 if d > side as f64 * 4.5 {

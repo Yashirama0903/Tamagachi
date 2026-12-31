@@ -8,6 +8,7 @@ pub(in crate::platform) enum Activity {
     Play,
     Cuddle,
     Sleep,
+    Copycat,
 }
 use Activity::*;
 pub(in crate::platform) const ACTIVITIES: [Activity; 4] = [Chase, Play, Cuddle, Sleep];
@@ -31,6 +32,7 @@ struct Duo {
 }
 thread_local! {
     static DUO: std::cell::RefCell<Option<Duo>>=const{std::cell::RefCell::new(None)};
+    static LAST: Cell<Option<([Species;2],Activity)>>=const{Cell::new(None)};
     static ROUND: Cell<usize>=const{Cell::new(0)};
 }
 pub(in crate::platform) fn playing() -> bool {
@@ -56,7 +58,7 @@ unsafe fn schedule(ms: u32) {
 }
 pub(in crate::platform) unsafe fn changed() {
     cancel();
-    schedule(8500)
+    schedule(4200)
 }
 unsafe fn paint(a: Actor, at: Point, pose: Pose, beat: u8) {
     let s = state();
@@ -94,7 +96,15 @@ unsafe fn finish(d: Duo) {
             SetTimer(f.h, ANIMATE, 1700, 0);
         }
     }
-    schedule(17500);
+    let delay = if d.beat >= d.duration().0 && d.path.is_empty() {
+        let pair = d.actors.map(|a| a.kind);
+        LAST.with(|v| v.set(Some((pair, d.activity))));
+        let seed = s.profile.map_or(0, |p| p.seed);
+        9000 + behavior::drive::sample(seed, pair[0], ROUND.with(Cell::get) as u32) % 9000
+    } else {
+        3200
+    };
+    schedule(delay);
 }
 pub(in crate::platform) unsafe fn cancel() {
     if let Some(d) = DUO.with(|v| v.take()) {
@@ -113,30 +123,60 @@ pub(in crate::platform) fn available(s: State) -> bool {
         && s.page != Page::Alarm
         && !s.modal
 }
-fn activity(a: Species, b: Species, n: usize) -> Activity {
-    let mut favorites = [0; 2];
-    for (j, k) in [a, b].into_iter().enumerate() {
-        let c = behavior::care(k);
-        if c.energy < 20 {
-            return Sleep;
-        }
-        if c.mood < 30 || c.full < 15 {
-            return Cuddle;
-        }
-        favorites[j] = routines::memory(k).favorite;
+fn activity(
+    pair: [Species; 2],
+    care: [Care; 2],
+    favorites: [u8; 2],
+    last: Option<Activity>,
+    roll: u32,
+) -> Activity {
+    if care.iter().any(|c| c.energy < 25) {
+        return Sleep;
     }
-    if n % 3 == 0 {
-        if favorites.contains(&13) {
-            return Sleep;
-        }
-        if favorites.contains(&14) {
-            return Cuddle;
-        }
-        if favorites.contains(&12) {
-            return Chase;
+    if care
+        .iter()
+        .any(|&c| !behavior::drive::vigorous(c) || c.mood < 30)
+    {
+        return Cuddle;
+    }
+    let likes_running = pair
+        .iter()
+        .any(|k| matches!(k, Species::Dog | Species::Dragon | Species::Rabbit));
+    let mut weights = [
+        (
+            Chase,
+            23 + 14 * u32::from(likes_running) + 18 * u32::from(favorites.contains(&12)),
+        ),
+        (Play, 22),
+        (Copycat, 20),
+        (
+            Cuddle,
+            12 + 16 * u32::from(favorites.contains(&14) || pair.contains(&Species::RedPanda)),
+        ),
+        (
+            Sleep,
+            6 + 14 * u32::from(favorites.contains(&13) || pair.contains(&Species::Panda)),
+        ),
+    ];
+    for (a, w) in &mut weights {
+        if Some(*a) == last {
+            *w = 0
         }
     }
-    ACTIVITIES[(n + a as usize + b as usize) % 4]
+    behavior::drive::weighted(weights, roll)
+}
+
+fn invitation(a: Species, b: Species, n: usize) -> Activity {
+    let seed = state().profile.map_or(0, |p| p.seed);
+    let roll = behavior::drive::sample(seed ^ now() as u32, a, n as u32);
+    let pair = [a, b];
+    activity(
+        pair,
+        pair.map(behavior::care),
+        pair.map(|k| routines::memory(k).favorite),
+        LAST.with(Cell::get).map(|(_, act)| act),
+        roll,
+    )
 }
 fn shifted(p: Point, x: i32) -> Point {
     Point { x: p.x + x, ..p }
@@ -157,6 +197,16 @@ impl Duo {
             let face = right ^ (idx == 1);
             let mut at = self.actors[idx].at;
             let p = match self.activity {
+                Copycat => {
+                    // One pet demonstrates, the other answers, then both jump.
+                    if i >= 32 {
+                        Pose::Bounce(i - 32)
+                    } else if i / 16 == idx as u8 {
+                        Pose::Act(Trick::Roll, i % 16, face)
+                    } else {
+                        Pose::Act(Trick::Peek, i % 16, face)
+                    }
+                }
                 Cuddle => Pose::Act(Trick::Nuzzle, i % 16, face),
                 Play => Pose::Act(Trick::HighFive, i % 16, face),
                 Sleep => Pose::Act(Trick::Doze, (i + idx as u8 * 2) % 16, face),
@@ -178,6 +228,7 @@ impl Duo {
     }
     fn duration(&self) -> (u8, u32) {
         match self.activity {
+            Copycat => (42, 94),
             Chase => (51, 74),
             Play => (32, 96),
             Cuddle => (32, 124),
@@ -219,13 +270,34 @@ unsafe fn plan(request: Option<Activity>, n: usize) -> Option<Duo> {
     let side = s.side;
     let work = monitor(center(anchor.at, side)).work;
     let mut others = group[1..].to_vec();
-    others.sort_by_key(|a| route::distance(a.at, anchor.at) as i32);
+    let last = LAST.with(Cell::get);
+    others.sort_by_key(|a| {
+        let repeat =
+            auto && last.is_some_and(|(p, _)| p.contains(&a.kind) && p.contains(&anchor.kind));
+        (repeat, route::distance(a.at, anchor.at) as i32)
+    });
     let gap = side - side / 5;
     for visitor in others {
         if monitor(center(visitor.at, side)).work != work {
             continue;
         }
-        let activity = request.unwrap_or_else(|| activity(anchor.kind, visitor.kind, n));
+        if auto
+            && [anchor, visitor].iter().any(|a| {
+                let pose = if a.h == s.owner {
+                    s.pose
+                } else {
+                    get(a.kind).unwrap().pose
+                };
+                matches!(
+                    pose,
+                    Pose::Nap(..) | Pose::Eat(..) | Pose::Rub(..) | Pose::Act(..)
+                ) || fullscreen(a.h)
+                    || route::distance(center(a.at, side), cursor()) < side as f64 * 0.62
+            })
+        {
+            continue;
+        }
+        let preferred = request.unwrap_or_else(|| invitation(anchor.kind, visitor.kind, n));
         let dir = if visitor.at.x >= anchor.at.x { 1 } else { -1 };
         let mut blocks = Vec::new();
         for a in group.iter().filter(|a| a.h != visitor.h && a.h != anchor.h) {
@@ -237,30 +309,33 @@ unsafe fn plan(request: Option<Activity>, n: usize) -> Option<Duo> {
                 bottom: a.at.y + side - pad,
             });
         }
-        for sign in [dir, -dir] {
-            let dest = shifted(anchor.at, gap * sign);
-            let Some((path, lane, version)) = route::meeting(
-                visitor.at,
-                dest,
-                anchor.at,
-                work,
-                side,
-                &blocks,
-                activity == Chase,
-            ) else {
-                continue;
-            };
-            return Some(Duo {
-                actors: [visitor, anchor],
-                path,
-                side,
-                work,
-                activity,
-                lane,
-                version,
-                beat: 0,
-                automatic: auto,
-            });
+        let fallback = (auto && preferred == Chase).then_some(Play);
+        for activity in std::iter::once(preferred).chain(fallback) {
+            for sign in [dir, -dir] {
+                let dest = shifted(anchor.at, gap * sign);
+                let Some((path, lane, version)) = route::meeting(
+                    visitor.at,
+                    dest,
+                    anchor.at,
+                    work,
+                    side,
+                    &blocks,
+                    activity == Chase,
+                ) else {
+                    continue;
+                };
+                return Some(Duo {
+                    actors: [visitor, anchor],
+                    path,
+                    side,
+                    work,
+                    activity,
+                    lane,
+                    version,
+                    beat: 0,
+                    automatic: auto,
+                });
+            }
         }
     }
     None
@@ -270,14 +345,7 @@ pub(in crate::platform) unsafe fn start(request: Option<Activity>) -> bool {
     if !available(s) || s.panel_open || !any() || playing() {
         return false;
     }
-    if request.is_none()
-        && (fullscreen(s.owner)
-            || s.rest_until.is_some_and(|t| t > std::time::Instant::now())
-            || matches!(
-                s.pose,
-                Pose::Eat(..) | Pose::Rub(..) | Pose::Nap(_) | Pose::Act(..)
-            ))
-    {
+    if request.is_none() && s.rest_until.is_some_and(|t| t > std::time::Instant::now()) {
         return false;
     }
     let n = ROUND.with(Cell::get);
@@ -299,7 +367,7 @@ pub(in crate::platform) unsafe fn start(request: Option<Activity>) -> bool {
 pub(in crate::platform) unsafe fn tick() {
     let Some(mut d) = DUO.with(|v| v.take()) else {
         if !start(None) {
-            schedule(6500)
+            schedule(2300)
         }
         return;
     };
@@ -397,7 +465,7 @@ fn quiet_modes_block_social_motion() {
 }
 
 #[cfg(test)]
-pub(super) unsafe fn exercise() {
+pub(in crate::platform) unsafe fn exercise() {
     let owner = state().owner;
     let other = get(Species::Dragon).unwrap().h;
     panel::close();
@@ -452,6 +520,19 @@ pub(super) unsafe fn exercise() {
         assert_eq!(chased, i == 0);
         assert_eq!(state().pose, Pose::Idle);
     }
+    // The timer alone must bring the pair together, even without a menu.
+    edit(|s| s.rest_until = None);
+    LAST.with(|v| v.set(None));
+    window(owner, WM_TIMER, SOCIAL, 0);
+    assert!(paired(owner) && paired(other));
+    for _ in 0..120 {
+        window(owner, WM_TIMER, SOCIAL, 0);
+        if !playing() {
+            break;
+        }
+    }
+    assert!(!playing());
+    assert!(LAST.with(Cell::get).is_some());
     // Companions can interrupt a nap too, without losing the selected pet.
     command(owner, 73);
     tick();
@@ -478,4 +559,22 @@ pub(super) unsafe fn exercise() {
     drag_to(owner, shifted(pt, -20));
     drop_pet(owner);
     assert_eq!(get(Species::Dragon).unwrap().pose, Pose::Idle);
+}
+
+#[test]
+fn both_pets_influence_invitations() {
+    let c = Care::default();
+    let pair = [Species::Rabbit, Species::Cat];
+    for n in 0..200 {
+        for i in 0..2 {
+            let mut care = [c, c];
+            care[i].energy = 10;
+            assert_eq!(activity(pair, care, [12, 12], None, n), Sleep);
+            care[i] = Care { full: 5, ..c };
+            assert_eq!(activity(pair, care, [12, 12], None, n), Cuddle);
+        }
+        for last in [Play, Copycat, Chase, Sleep, Cuddle] {
+            assert_ne!(activity(pair, [c, c], [12, 13], Some(last), n), last);
+        }
+    }
 }

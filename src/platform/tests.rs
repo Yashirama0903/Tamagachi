@@ -652,6 +652,10 @@ fn perf_bench() {
 #[test]
 #[ignore = "30-second six-pet measurement on an interactive Windows desktop"]
 fn six_pet_session() {
+    if std::env::var_os("TAMAGACHI_TEST_OCCLUDED").is_some() {
+        SIMULATE_DESKTOP.with(|v| v.set(true));
+        println!("Simulating a normal foreground for the six-pet test");
+    }
     #[link(name = "kernel32")]
     extern "system" {
         fn GetCurrentProcess() -> Handle;
@@ -733,6 +737,7 @@ fn six_pet_session() {
         }
         assert_eq!(event, signal);
         CloseHandle(signal);
+        let quiet = fullscreen(h);
         let seconds = start.elapsed().as_secs_f64();
         let usage = 100. * (cpu() - first) / seconds;
         let mut ram: Counters = zeroed();
@@ -746,5 +751,49 @@ fn six_pet_session() {
         command(h, 7);
         std::fs::remove_file(database).unwrap();
         assert!(seconds >= 29.9 && frames > 0);
+        if !quiet {
+            assert!(together > 0, "no spontaneous play during the session");
+        }
     }
 }
+
+#[test]
+#[ignore = "native message and drawing test with a simulated normal foreground"]
+fn autonomous_desktop() {
+    unsafe {
+        SIMULATE_DESKTOP.with(|v| v.set(true));
+        SetProcessDpiAwarenessContext(-4);
+        let db = crate::save::path().unwrap();
+        assert!(!db.exists());
+        let h = open().unwrap();
+        command(h, 30);
+        command(h, 26);
+        panel::close();
+        let mut p = state().profile.unwrap();
+        p.catches = 5;
+        edit(|s| {
+            s.profile = Some(p);
+            s.care.full = 86;
+            s.care.bond = 41;
+        });
+        command(h, 24);
+        command(h, 25);
+        command(h, 24);
+        command(h, 40);
+        panel::close();
+        pose(h, Pose::Idle);
+        let at = pos(h);
+        for _ in 0..180 {
+            window(h, WM_TIMER, ANIMATE, 0);
+            if pos(h) != at {
+                break;
+            }
+        }
+        assert_ne!(pos(h), at, "pet should leave home without a command");
+        friends::pull(Species::Dragon, center(at, state().side));
+        social::exercise();
+        command(h, 7);
+        std::fs::remove_file(db).unwrap();
+    }
+}
+thread_local! {pub(super) static SIMULATE_DESKTOP:Cell<bool>=const{Cell::new(false)};}
