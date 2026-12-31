@@ -150,6 +150,15 @@ struct History {
     turn: u32,
 }
 thread_local! {static HISTORY:RefCell<[History;6]>=RefCell::new(std::array::from_fn(|_|History{last:[0;100],show:None,turn:0}));}
+pub(super) fn forget(k: Species) {
+    HISTORY.with(|cell| {
+        cell.borrow_mut()[k as usize] = History {
+            last: [0; 100],
+            show: None,
+            turn: 0,
+        }
+    });
+}
 fn select(
     history: &History,
     event: Event,

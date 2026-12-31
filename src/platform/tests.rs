@@ -35,6 +35,9 @@ fn layer_menu_tracks_current_visibility() {
                 GetMenuState(popup, KEEP_ABOVE, 0),
                 if on_top { 8 } else { 0 }
             );
+            for command in [85, 86, 87, 90, 91, 92, 93, 110, 111, 112, 113] {
+                assert_ne!(GetMenuState(popup, command, 0), u32::MAX);
+            }
             DestroyMenu(popup);
         }
     }
@@ -795,8 +798,35 @@ fn autonomous_desktop() {
         });
         command(h, 24);
         command(h, 25);
+        assert!(state().picker);
+        panel::keyboard::key(9);
+        panel::keyboard::key(13);
+        assert!(state().detail.is_some());
+        panel::keyboard::key(27);
         command(h, 24);
+        command(h, 27);
+        assert_eq!(state().detail, Some(state().kind));
+        panel::close();
         command(h, 40);
+        command(h, 45);
+        assert!(state().clock.active());
+        command(h, 40);
+        command(h, 45);
+        assert!(state().clock.paused > 0);
+        command(h, 46);
+        assert!(!state().clock.active());
+        let fg = GetForegroundWindow();
+        command(h, PET_LAYER);
+        check_layer(h, true);
+        command(h, PET_LAYER);
+        check_layer(h, false);
+        assert_eq!(fg, GetForegroundWindow());
+        command(h, 12);
+        fetch::simulate(h);
+        fetch::stop();
+        let before = state().care.full;
+        command(h, 110);
+        assert!(state().care.full > before);
         panel::close();
         pose(h, Pose::Idle);
         let at = pos(h);

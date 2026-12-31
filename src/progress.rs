@@ -1,4 +1,4 @@
-//! Quests belong to the permanent starter. Each other species maps to exactly
+//! Quests belong to the starter species. Each other species maps to exactly
 //! one quest. Only completed actions count, and best streaks never decrease.
 use crate::{
     care::{Action, Care},

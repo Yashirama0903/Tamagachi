@@ -37,7 +37,9 @@ pub(super) fn expired(k: Species) -> bool {
 pub(super) fn countdown(k: Species) -> Option<String> {
     let [level, due] = warning(&path()?, k).ok()??;
     let mins = due.saturating_sub(now()).div_ceil(60);
-    Some(if level == 2 {
+    Some(if level == 2 && mins == 0 {
+        "Feeding deadline passed".into()
+    } else if level == 2 {
         format!("Feed now! Loss in {}h {}m", mins / 60, mins % 60)
     } else {
         "Starving! Feed a meal".into()
@@ -55,8 +57,11 @@ fn acknowledge(db: &Path, k: Species, last: bool, t: u64) -> Result<(), ()> {
     )?;
     Ok(())
 }
-fn archive(db: &Path, p: Profile, k: Species, c: Care, t: u64) -> Result<(), ()> {
-    if stage(c, warning(db, k)?, t) != Stage::Lost {
+fn archive(db: &Path, p: Profile, k: Species, c: Care, t: u64) -> Result<Care, ()> {
+    let Some([2, ended]) = warning(db, k)? else {
+        return Err(());
+    };
+    if c.full != 0 || t < ended {
         return Err(());
     }
     let slot = k as u8;
@@ -71,13 +76,13 @@ fn archive(db: &Path, p: Profile, k: Species, c: Care, t: u64) -> Result<(), ()>
     let baby = Care::default();
     run::<1>(db,&format!("BEGIN IMMEDIATE;
         INSERT INTO memories(slot,name,seed,id0,id1,id2,id3,loci,born,ended,bond,cause)
-        SELECT slot,coalesce((SELECT name FROM nicknames WHERE slot={slot}),''),seed,id0,id1,id2,id3,loci,born,{t},{},1 FROM identity_v1 WHERE slot={slot};
+        SELECT slot,coalesce((SELECT name FROM nicknames WHERE slot={slot}),''),seed,id0,id1,id2,id3,loci,born,{ended},{},1 FROM identity_v1 WHERE slot={slot};
         DELETE FROM nicknames WHERE slot={slot};
         DELETE FROM ties WHERE a={slot} OR b={slot};
         DELETE FROM habits WHERE slot={slot};
         INSERT OR REPLACE INTO care VALUES({slot},{},{},{},{},{},{t});
         {hatch} COMMIT;",c.bond,baby.full,baby.mood,baby.energy,baby.bond,baby.health))?;
-    Ok(())
+    Ok(baby)
 }
 unsafe fn prompt(h: Handle, title: &str, msg: &str, flags: u32) -> i32 {
     social::cancel();
@@ -109,12 +114,12 @@ unsafe fn examine(h: Handle, db: &Path, p: Profile, k: Species) -> Result<bool, 
     let name = names::label(k);
     if decision == Stage::Lost {
         social::cancel();
-        archive(db, p, k, c, now())?;
-        journal::load(db, p.seed)?;
+        let fresh = archive(db, p, k, c, now())?;
+        behavior::drive::forget(k);
+        cues::forget(k);
         names::load(db);
         routines::forget(k);
         journal::remember(k, "Just hatched");
-        let fresh = access(db, id)?.ok_or(())?;
         edit(|s| {
             s.sessions[id as usize] = Some(fresh);
             if s.kind == k {
@@ -123,6 +128,7 @@ unsafe fn examine(h: Handle, db: &Path, p: Profile, k: Species) -> Result<bool, 
                 s.note = "A new life begins.";
             }
         });
+        journal::load(db, p.seed)?;
         if state().kind == k {
             draw(h, pos(h), state().side, Pose::Idle);
             arm(h);
@@ -167,11 +173,11 @@ pub(super) unsafe fn check(h: Handle) -> bool {
         return false;
     }
     let Some(db) = path() else { return false };
+    if s.clock.active() || fullscreen(h) {
+        return false;
+    }
     for k in std::iter::once(s.kind).chain(Species::ALL.into_iter().filter(|&k| k != s.kind)) {
         if !p.allowed(k) {
-            continue;
-        }
-        if (s.clock.active() || fullscreen(h)) && !expired(k) {
             continue;
         }
         match examine(h, &db, p, k) {
@@ -258,7 +264,21 @@ fn no_loss_before_two_warnings_and_archive_is_permanent() {
     assert!(archive(&db, p, k, c, t + DAY * 30).is_err());
     acknowledge(&db, k, true, t + DAY).unwrap();
     assert!(archive(&db, p, k, c, t + DAY + FINAL - 1).is_err());
-    archive(&db, p, k, c, t + DAY + FINAL).unwrap();
+    // A failed hatch must leave the old pet intact and no half-written memorial.
+    run::<1>(&db, "CREATE TRIGGER fail_hatch BEFORE INSERT ON hatchlings BEGIN SELECT RAISE(ABORT,'test failure'); END;").unwrap();
+    assert!(archive(&db, p, k, c, t + DAY + FINAL).is_err());
+    assert_eq!(db.founders(p.seed).unwrap(), old);
+    assert_eq!(
+        run::<1>(&db, "SELECT count(*) FROM memories").unwrap(),
+        Some([0])
+    );
+    assert_eq!(crate::save::nickname(&db, k as u8).unwrap(), "Mi'so");
+    run::<1>(&db, "DROP TRIGGER fail_hatch").unwrap();
+    archive(&db, p, k, c, t + DAY + FINAL + 900).unwrap();
+    assert_eq!(
+        run::<1>(&db, "SELECT ended FROM memories").unwrap(),
+        Some([t + DAY + FINAL])
+    );
     assert!(entry(&db, 0).unwrap().contains("Mi'so"));
     assert!(run::<1>(&db, "DELETE FROM memories").is_err());
     assert!(run::<1>(&db, "UPDATE memories SET bond=0").is_err());

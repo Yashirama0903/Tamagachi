@@ -4,9 +4,9 @@ An offline desktop companion for Windows 11 x64. The portable app uses Rust, Win
 
 ## Start with one pet
 
-Exit any older build by right-clicking the pet and choosing **Exit Tamagachi**. Extract the v0.10.0 ZIP and open **Tamagachi.exe**. This preview build is unsigned.
+Exit any older build by right-clicking the pet and choosing **Exit Tamagachi**. Extract the v1.0.0 ZIP and open **Tamagachi.exe**. This build is unsigned.
 
-Pick a portrait to preview a pet. Use **Back** to look around. Choose **Name pet (optional)** to set a nickname. You can also click your pet and choose **Rename** later. Leave the box empty and save to restore the original name. The green confirmation button locks in your permanent main pet. You can switch to earned friends later. Only the main pet advances quests.
+Pick a portrait to preview a pet. Use **Back** to look around. Choose **Name pet (optional)** to set a nickname. You can also click your pet and choose **Rename** later. Leave the box empty and save to restore the original name. The green confirmation button locks in your starter species. Every pet, including your starter, can die after two explicit warnings. You can switch to earned friends later. Only the main pet advances quests.
 
 | Pet | Personality | Behaviour |
 | --- | --- | --- |
@@ -23,12 +23,12 @@ Each pet also has a hidden trait assigned when the profile is created. Its effec
 
 1. Click your pet and select **Show biome**. Unlock another pet through **Pets** if your starter is alone.
 2. Hold an unlocked animal in the scene, drag it outside the widget and release. Repeat for up to six different pets. Dragging the same species again moves it. A short click still switches the selected pet.
-3. Click a desktop friend to select it and open care. The two pets trade roles without losing their individual care records. The selected pet handles fetch and the shared Pomodoro timer. Only the original starter earns quest progress.
+3. Click a desktop friend to select it and open care. The two pets trade roles without losing their individual care records. The selected pet handles fetch and the shared Pomodoro timer. Only the starter species earns quest progress.
 4. Drag a pet back into the scene to return it. At least one pet stays on the desktop. Right-click an extra pet to return it directly, or right-click the selected pet and choose **Return friends to biome** to bring everyone else home.
 
 Friends remain on the desktop when the widget closes. Their placement is saved locally and restored on launch. They take short walks, pant, lick a paw, clean an ear and yawn. Pause, size, Stay and Keep above apps apply to the group. Extra pets settle down during a timer session.
 
-The profile seed gives each species a stable coat pattern and a 25% chance of a shiny palette with twinkling accents. Existing profiles keep the same starter and progress.
+A stable seed gives each species a stable coat pattern and a 25% chance of a shiny palette with twinkling accents. Existing profiles keep the same starter and progress.
 
 ## Bring pets to the foreground
 
@@ -45,6 +45,14 @@ Close the care card and move the pointer away from the pet. Every pet on the des
 The dog's playful nature and a learned preference for fetch make runs more likely. A curious cat investigates icons more often. A tired pet favors rest and avoids sprints. An active pair can invite one another to play a game of copycat. One rolls, the other follows, then both jump. A pair short on running room can switch to a high five. A pet that just played with one friend looks for a different available partner next time.
 
 The translucent controls use the app's landscape and lighting for reflections. Moving the pointer across a button shifts its highlight. The native Windows menu and text entry dialog keep their system controls.
+
+Open **Traits** for a recent activity, or **Pet journal and friendships** to see seven personality scores, snack preferences and playmates. A completed spontaneous meeting builds familiarity. A shy or tired pet can decline. The 100 entries in [the cue catalogue](cues.toml) combine event triggers, personality weights, cooldowns, existing animation poses and pixel symbols.
+
+## Movement and accessibility
+
+Right-click the selected pet. **Bring a friend outside** brings out any unlocked companion without dragging. **Size and movement** offers Quiet play, Reduce motion, Opaque high contrast and Ledge jumps. Jumps are opt-in. A pet can land above an accessible icon, the active window or near the edge of the work area. Reduce motion takes priority over automatic travel and paired play.
+
+Choose **Keyboard controls** from the menu. Tab, Shift+Tab and the arrow keys move the highlight. Enter and Space select a control. Escape closes the panel. Windows controls keyboard focus.
 
 ## Tricks and playmates
 
@@ -74,6 +82,14 @@ When time runs out your pet peeks over the lower edge of the active screen and c
 Click **Show biome**, then drag the sky to move the window. Drag any edge to change one dimension or a corner to change both. The dots at the bottom right mark a resize grip. Windows display scaling applies to the minimum size of 238 by 190 logical pixels. Click a roaming animal to switch to it or drag it outside to put it on the desktop. The gold shadow marks the active pet. The footer opens the quest list. Close the widget with the cross, or toggle it from the pet menu. Its visibility, position and size are saved.
 
 The scene follows the PC's local time and Northern Hemisphere seasons. Clouds drift, cabin smoke rises and leaves, petals or snow move across the landscape. The dragon beats its wings and lifts off, the rabbit hops, the dog bounds, the panda sways, the cat steps lightly and the red panda trots with its striped tail. The desktop pet and the widget residents use the same renderer.
+
+## Hunger, permanent loss and the Memorial
+
+Check **Pets** for the food level of every unlocked pet, including biome residents. Select a hungry pet and offer a meal. The care card offers a rotating treat. Right-click and choose **Choose a treat** to pick Berry, Oat, Apple or Honey yourself.
+
+1. At zero fullness and 25 health or less, a feeding prompt offers an immediate meal. Choose **Yes** to feed. **No** schedules a final warning after 24 hours.
+2. Only **No** on the final warning starts the six-hour deadline. Offline time counts. A meal or treat before the deadline clears the warning. Missing both prompts during a long absence cannot start the countdown. Routine reminder settings do not disable critical warnings. Prompts wait during full-screen apps and timer sessions. An existing deadline keeps running.
+3. When time runs out the pet is permanently lost. Its name, traits, coat, time together, bond, genome summary and cause are preserved under **Memorial**. The game automatically hatches a new pet of the same species. The new pet has its own identity, care, habits and relationships. Earned unlocks and household quest progress remain. For older saves, recorded lifetime starts with the 1.0 identity migration.
 
 ## Care and habits
 
@@ -116,4 +132,4 @@ cargo build --release --locked
 cargo run --example package --locked
 ```
 
-The icon packager creates `dist/v0.10.0/Tamagachi.exe`. Add the launch notes from `docs/Start-Here.txt` beside the executable before zipping. See [v0.10.0 verification](docs/v0.10.0.md), [v0.9.0 verification](docs/v0.9.0.md), [v0.8.0 verification](docs/v0.8.0.md), [v0.7.0 verification](docs/v0.7.0.md), [v0.6.0 verification](docs/v0.6.0.md), [v0.5.0 verification](docs/v0.5.0.md), [v0.4.0 verification](docs/v0.4.0.md), [v0.3.0 verification](docs/v0.3.0.md), [v0.2.0 checks](docs/v0.2.0.md), [original overlay](docs/phase-1.md) and the [project specification](docs/tamagotchi-codex-spec.md). See the [development roadmap](docs/roadmap.md) for the next milestones.
+The icon packager creates `dist/v1.0.0/Tamagachi.exe`. Add the launch notes from `docs/Start-Here.txt` beside the executable before zipping. See [v1.0.0 verification](docs/v1.0.0.md), [v0.10.0 verification](docs/v0.10.0.md), [v0.9.0 verification](docs/v0.9.0.md), [v0.8.0 verification](docs/v0.8.0.md), [v0.7.0 verification](docs/v0.7.0.md), [v0.6.0 verification](docs/v0.6.0.md), [v0.5.0 verification](docs/v0.5.0.md), [v0.4.0 verification](docs/v0.4.0.md), [v0.3.0 verification](docs/v0.3.0.md), [v0.2.0 checks](docs/v0.2.0.md), [original overlay](docs/phase-1.md) and the [project specification](docs/tamagotchi-codex-spec.md). See the [development roadmap](docs/roadmap.md) for current coverage and remaining device checks.

@@ -350,7 +350,7 @@ impl<'a> Paper<'a> {
                 WHITE,
                 false,
                 true,
-                "Feed every pet. Neglect can be permanent.",
+                "After two warnings, starvation can kill any pet.",
             );
             button = format!("Choose {} as my main pet", names::label(k));
         }
@@ -491,14 +491,18 @@ impl<'a> Paper<'a> {
                 let y = 72 + i as i32 / 3 * 99;
                 let active = !first && k == s.kind;
                 let locked = s.profile.is_some_and(|p| !p.allowed(k));
+                let mut color = if locked { MUTED } else { MINT };
                 let caption = match s.profile {
                     None => progress::nature(k).name.into(),
-                    Some(p) if p.main == k => "Main pet".into(),
                     Some(p) if p.allowed(k) => {
-                        if active {
-                            "Active".into()
+                        let food = behavior::care(k).full;
+                        if food <= 22 {
+                            color = 0xffb593;
+                        }
+                        if food == 0 {
+                            "Feed now".into()
                         } else {
-                            "Unlocked".into()
+                            format!("Food {food}%")
                         }
                     }
                     Some(p) => {
@@ -536,16 +540,7 @@ impl<'a> Paper<'a> {
                     self.text(x + 74, y + 5, 16, 14, 0xffd38a, true, true, "★");
                 }
                 self.text(x, y + 48, 96, 14, WHITE, true, true, k.label());
-                self.text(
-                    x,
-                    y + 67,
-                    96,
-                    12,
-                    if locked { MUTED } else { MINT },
-                    true,
-                    true,
-                    &caption,
-                );
+                self.text(x, y + 67, 96, 12, color, true, true, &caption);
             }
             return;
         }

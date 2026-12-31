@@ -1,8 +1,25 @@
-Tamagachi v0.10.0  |  Windows 11 x64  |  Portable preview
+Tamagachi v1.0.0  |  Windows 11 x64  |  Portable app
 
 Right-click your old pet and choose Exit Tamagachi. Extract this ZIP
 to a new folder and open Tamagachi.exe. This build is unsigned.
 Your existing local save is reused. Choose a starter on first launch.
+
+IMPORTANT - EVERY PET NEEDS FOOD
+Check Pets for the food level of each unlocked pet, even those in the
+biome. Aim for two or three meals a day. Choose a pet to feed it.
+Right-click the selected pet to choose a treat. Your pet's journal
+shows favorite snacks, recent behaviour and friendships.
+
+A starving pet at 25 health or less gets an urgent feeding prompt.
+Choose Yes to feed it. No schedules a final warning after 24 hours.
+Choosing No a second time starts a six-hour countdown, even offline.
+A meal or treat before the deadline stops it. A long absence alone
+cannot skip either warning. Care reminders only mute routine hints.
+
+After the deadline that pet is permanently lost, including a starter.
+Right-click the selected pet and open Memorial to see its story.
+A new pet of the same species hatches automatically with fresh genes,
+bond and friendships. Your quests and unlocked species stay with you.
 
 LET THEM PLAY
 Close the care card and give your pet a little room. A lively pet
@@ -14,6 +31,13 @@ If they stay still, move the pointer away. Check Size and movement
 for Pause motion or Stay in place. Resume clears both. Focus timers
 and full-screen apps also give pets quiet time. Meals, fetch rewards
 and quests still depend on you.
+
+MOVEMENT AND KEYBOARD
+Right-click the selected pet and open Size and movement for Quiet
+play, Reduce motion, Opaque high contrast or optional Ledge jumps.
+Reduce motion takes priority over automatic jumps and travel.
+Choose Keyboard controls in the main menu. Use Tab or the arrows
+to move, Enter or Space to activate and Escape to close the card.
 
 BRING PETS TO THE FRONT
 Click a pet and choose Bring to front to keep all pets above your
@@ -30,6 +54,7 @@ the cursor and what it enjoys. Favorites develop as you care for it.
 BRING FRIENDS OUT
 Click your pet, then Show biome. Hold an unlocked animal and drag
 it out of the scene onto the desktop. Repeat for up to six pets.
+Or right-click the selected pet and choose Bring a friend outside.
 If you only have one, open Pets to see the quests that unlock more.
 
 Click a desktop friend for care. Drag it back into the scene to

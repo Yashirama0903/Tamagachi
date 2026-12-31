@@ -3,6 +3,8 @@
 use crate::{care::now, save::run, sprite::Species};
 use std::path::Path;
 
+pub const TREATS: [&str; 4] = ["Berry", "Oat", "Apple", "Honey"];
+
 #[repr(usize)]
 #[derive(Clone, Copy)]
 pub enum Axis {
@@ -54,7 +56,7 @@ impl Genome {
         (2 * (locus >> 4) as u32 + (locus & 15) as u32) / 3
     }
     pub fn treats(self) -> (&'static str, &'static str) {
-        let treats = ["Berry", "Oat", "Apple", "Honey"];
+        let treats = TREATS;
         let i = self.weight(Axis::Appetite) as usize % 4;
         (
             treats[i],

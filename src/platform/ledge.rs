@@ -9,6 +9,7 @@ pub(super) struct Jump {
     lift: i32,
     version: u64,
     edge: bool,
+    window: Option<(Handle, Rect)>,
     kind: Species,
 }
 impl Jump {
@@ -36,7 +37,11 @@ impl Jump {
         i: u8,
         h: Handle,
     ) -> (Point, Pose) {
-        if self.version != desktop::version() || self.point(i) != at || !state().settings.ledges() {
+        if self.version != desktop::version()
+            || self.point(i) != at
+            || !state().settings.ledges()
+            || (self.window.is_some() && self.window != foreground_bounds())
+        {
             return (route::safe(at, area, side), Pose::Idle);
         }
         let next = self.point(i + 1);
@@ -104,6 +109,7 @@ fn plan(
                 end,
                 lift,
                 edge,
+                window: None,
                 kind: k,
                 version: desktop::version(),
                 frames: (d * 5. / side as f64).clamp(10., 26.) as u8,
@@ -115,6 +121,43 @@ fn plan(
     }
     None
 }
+// Query only geometry, and only when icon landings are unavailable.
+// A changed foreground window invalidates a jump just like an icon map change.
+fn foreground_bounds() -> Option<(Handle, Rect)> {
+    unsafe {
+        let h = GetForegroundWindow();
+        if h == 0
+            || h == GetShellWindow()
+            || h == GetDesktopWindow()
+            || h == state().owner
+            || h == state().panel
+        {
+            return None;
+        }
+        let mut r = Rect::default();
+        (GetWindowRect(h, &mut r) != 0).then_some((h, r))
+    }
+}
+
+fn window_jump(
+    start: Point,
+    k: Species,
+    side: i32,
+    area: Rect,
+    window: (Handle, Rect),
+) -> Option<Jump> {
+    let r = window.1;
+    if r.right - r.left < side || r.bottom <= r.top || r.top - side - 10 < area.top {
+        return None;
+    }
+    let mut jump = plan(start, k, side, area, &[r], 0)?;
+    if jump.edge {
+        return None;
+    }
+    jump.window = Some(window);
+    Some(jump)
+}
+
 pub(super) fn trip(
     start: Point,
     k: Species,
@@ -122,7 +165,14 @@ pub(super) fn trip(
     area: Rect,
     roll: u32,
 ) -> Option<behavior::Visit> {
-    let jump = plan(start, k, side, area, &desktop::real_icons(), roll)?;
+    let icons = desktop::real_icons();
+    let ordinary = plan(start, k, side, area, &icons, roll);
+    let jump = match ordinary {
+        Some(j) if !j.edge => j,
+        _ => foreground_bounds()
+            .and_then(|w| window_jump(start, k, side, area, w))
+            .or(ordinary)?,
+    };
     cues::emit(k, Event::Jump);
     Some(behavior::Visit::Jump(jump))
 }
@@ -141,6 +191,22 @@ fn jump_clears_label_and_stays_in_the_work_area() {
         bottom: 525,
     };
     let start = Point { x: 550, y: 340 };
+    let window = Rect {
+        left: 600,
+        right: 1000,
+        top: 310,
+        bottom: 680,
+    };
+    let perch = window_jump(start, Species::Rabbit, 96, work, (1, window)).unwrap();
+    assert_eq!(perch.end.y + 96, 300);
+    assert!(window_jump(
+        start,
+        Species::Rabbit,
+        96,
+        work,
+        (1, Rect { top: 5, ..window })
+    )
+    .is_none());
     let j = plan(start, Species::Rabbit, 96, work, &[icon], 1).unwrap();
     assert_eq!(j.point(0), start);
     assert_eq!(j.point(j.frames).y + 96, 410);

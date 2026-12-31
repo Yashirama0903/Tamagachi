@@ -493,6 +493,9 @@ unsafe fn choose(h: Handle, kind: Species) {
     panel::paint(h);
 }
 unsafe fn act(h: Handle, action: Action) {
+    apply_care(h, action, None)
+}
+unsafe fn apply_care(h: Handle, action: Action, flavor: Option<&str>) {
     social::cancel();
     if life::expired(state().kind) {
         life::check(h);
@@ -508,7 +511,7 @@ unsafe fn act(h: Handle, action: Action) {
     let before = care.bond;
     let mut msg = care.apply(action);
     let g = journal::genes(p.active, journal::seed(p.active, p.seed));
-    let snack = ["Berry", "Oat", "Apple", "Honey"][(now() / 60 % 4) as usize];
+    let snack = flavor.unwrap_or_else(|| crate::genome::TREATS[(now() / 60 % 4) as usize]);
     if action == Action::Treat && !skip {
         if snack == g.treats().0 {
             care.mood = care.mood.saturating_add(5).min(100);
@@ -843,6 +846,7 @@ unsafe fn command(h: Handle, id: u32) {
                 pose(h, Pose::Idle);
             }
             friends::sync();
+            social::changed();
             panel::paint(h);
             return;
         }
@@ -934,21 +938,22 @@ unsafe fn command(h: Handle, id: u32) {
             edit(|s| s.detail = Some(Species::ALL[(id - 30) as usize]));
             panel::paint(h);
         }
-        10 | 11 | 13 => {
+        10 | 11 | 13 | 110..=113 => {
             if state().hidden {
                 show(h, true)
             }
             let quick = !state().panel_open;
             panel::open(h);
             command(h, 21);
-            act(
-                h,
-                match id {
-                    10 => Action::Meal,
-                    11 => Action::Treat,
-                    _ => Action::Rest,
-                },
-            );
+            let flavor = id
+                .checked_sub(110)
+                .map(|i| crate::genome::TREATS[i as usize]);
+            let action = match id {
+                10 => Action::Meal,
+                13 => Action::Rest,
+                _ => Action::Treat,
+            };
+            apply_care(h, action, flavor);
             if quick {
                 SetTimer(h, DISMISS, 3600, 0);
             }
@@ -1084,7 +1089,7 @@ unsafe fn build_menu(s: State) -> Handle {
             item(17, 0, "End fetch");
         }
         item(10, 0, "Feed a &meal");
-        item(11, 0, "Give a &treat");
+        item(11, 0, "Give a surprise treat");
         item(12, 0, "Play &fetch");
         item(13, 0, "Take a &nap");
         let submenu = |label: &str, base: usize, items: &[&str], enabled: bool| {
@@ -1096,6 +1101,7 @@ unsafe fn build_menu(s: State) -> Handle {
                 item(list as usize, if enabled { 0x10 } else { 0x13 }, label)
             }
         };
+        submenu("Choose a &treat", 110, &crate::genome::TREATS, true);
         submenu(
             "Show a trick",
             80,

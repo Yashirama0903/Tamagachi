@@ -26,6 +26,14 @@ thread_local! {
     static MINDS: Cell<[Mind;6]> = Cell::default();
 }
 
+pub(in crate::platform) fn forget(k: Species) {
+    MINDS.with(|slot| {
+        let mut minds = slot.get();
+        minds[k as usize] = Mind::default();
+        slot.set(minds);
+    });
+}
+
 pub(super) fn decide(
     k: Species,
     seed: u32,

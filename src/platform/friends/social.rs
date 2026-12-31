@@ -50,7 +50,7 @@ unsafe fn schedule(ms: u32) {
     if !s.ready {
         return;
     }
-    if any() && !s.paused && !s.hidden && !s.stay {
+    if any() && !s.paused && !s.hidden && !s.stay && (!s.settings.reduced() || playing()) {
         let ms = if s.settings.quiet() && ms > 1000 {
             ms * 3
         } else {

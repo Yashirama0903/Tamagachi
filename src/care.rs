@@ -1,4 +1,4 @@
-//! Care and play use elapsed time. No per-frame writes and no irreversible outcomes.
+//! Care and play use elapsed time. The separate life module handles warnings and loss.
 use std::time::{SystemTime, UNIX_EPOCH};
 pub fn now() -> u64 {
     SystemTime::now()
