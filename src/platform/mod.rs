@@ -5,6 +5,7 @@ mod biome;
 mod desktop;
 mod focus;
 mod friends;
+mod journal;
 use friends::social;
 const SOCIAL: usize = 10;
 mod meadow;
@@ -445,6 +446,11 @@ unsafe fn choose(h: Handle, kind: Species) {
         panel::paint(h);
         return;
     }
+    if old.profile.is_none()
+        && crate::save::path().is_none_or(|db| journal::load(&db, p.seed).is_err())
+    {
+        edit(|s| s.save_error = true);
+    }
     friends::selected(old.kind, kind);
     if old.profile.is_none() {
         ShowWindow(h, SW_SHOWNOACTIVATE);
@@ -766,6 +772,20 @@ unsafe fn command(h: Handle, id: u32) {
         fetch::stop();
     }
     match id {
+        85 => {
+            if let Some(p) = state().profile {
+                let k = state().detail.filter(|&k| p.allowed(k)).unwrap_or(p.active);
+                edit(|s| s.modal = true);
+                MessageBoxW(
+                    h,
+                    wide(&journal::summary(p, k)).as_ptr(),
+                    wide("Pet journal   ·   Personality scores out of 15").as_ptr(),
+                    0,
+                );
+                edit(|s| s.modal = false);
+            }
+            return;
+        }
         70..=73 => {
             panel::close();
             if !social::start(Some(social::ACTIVITIES[(id - 70) as usize])) {
@@ -1227,6 +1247,11 @@ unsafe fn open() -> Result<Handle, &'static str> {
         crate::save::profile(&path)
             .map_err(|_| "Your pet save could not be read. It has been left in place.")?
     };
+    if let Some(p) = profile {
+        journal::load(&crate::save::path().ok_or("Missing save folder.")?, p.seed).map_err(
+            |_| "Could not verify your pet identities. Your pets have been left in place.",
+        )?;
+    }
     let kind = profile.map(|p| p.active).unwrap_or_default();
     let size = profile.map(|p| p.size).unwrap_or(1);
     edit(|s| s.kind = kind);

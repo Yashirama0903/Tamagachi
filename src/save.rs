@@ -63,7 +63,8 @@ pub fn path() -> Option<std::path::PathBuf> {
     std::fs::create_dir_all(&dir).ok()?;
     Some(dir.join("care.sqlite3"))
 }
-const SCHEMA:&str="CREATE TABLE IF NOT EXISTS care(id INTEGER PRIMARY KEY,food INTEGER,mood INTEGER,energy INTEGER,bond INTEGER,health INTEGER,updated INTEGER);
+const SCHEMA:&str="BEGIN IMMEDIATE;
+CREATE TABLE IF NOT EXISTS care(id INTEGER PRIMARY KEY,food INTEGER,mood INTEGER,energy INTEGER,bond INTEGER,health INTEGER,updated INTEGER);
 CREATE TABLE IF NOT EXISTS desktop_friends(slot INTEGER PRIMARY KEY,x INTEGER,y INTEGER);
 CREATE TABLE IF NOT EXISTS meadow_size(id INTEGER PRIMARY KEY,width INTEGER,height INTEGER,dpi INTEGER);
 CREATE TABLE IF NOT EXISTS meadow(id INTEGER PRIMARY KEY,visible INTEGER,x INTEGER,y INTEGER);
@@ -72,7 +73,11 @@ CREATE TABLE IF NOT EXISTS focus(id INTEGER PRIMARY KEY,study INTEGER,rest INTEG
 CREATE TABLE IF NOT EXISTS habits(slot INTEGER,activity INTEGER,day INTEGER,minute INTEGER,stamp INTEGER,PRIMARY KEY(slot,activity,day,minute));
 CREATE TABLE IF NOT EXISTS nicknames(slot INTEGER PRIMARY KEY, name TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS home_v1(id INTEGER PRIMARY KEY, starter INTEGER, active INTEGER, seed INTEGER, last_day INTEGER, streak INTEGER, best INTEGER, catches INTEGER, strokes INTEGER, meals INTEGER, bond INTEGER, size INTEGER, above INTEGER, stay INTEGER);
-CREATE TRIGGER IF NOT EXISTS keep_starter BEFORE UPDATE ON home_v1 WHEN NEW.starter != OLD.starter OR NEW.seed != OLD.seed BEGIN SELECT RAISE(ABORT,'Starter already chosen'); END;";
+CREATE TABLE IF NOT EXISTS preferences(id INTEGER PRIMARY KEY, flags INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS ties(a INTEGER,b INTEGER,score INTEGER,activity INTEGER,stamp INTEGER,PRIMARY KEY(a,b),CHECK(0<=a AND a<b AND b<6 AND score BETWEEN 1 AND 100));
+CREATE TABLE IF NOT EXISTS identity_v1(slot INTEGER PRIMARY KEY,seed INTEGER NOT NULL,id0 INTEGER,id1 INTEGER,id2 INTEGER,id3 INTEGER,loci INTEGER,checksum INTEGER,born INTEGER);
+CREATE TRIGGER IF NOT EXISTS stable_identity BEFORE UPDATE ON identity_v1 BEGIN SELECT RAISE(ABORT,'Immutable identity'); END;
+CREATE TRIGGER IF NOT EXISTS keep_starter BEFORE UPDATE ON home_v1 WHEN NEW.starter != OLD.starter OR NEW.seed != OLD.seed BEGIN SELECT RAISE(ABORT,'Starter already chosen'); END; COMMIT;";
 
 // User text is never concatenated into SQL. Encode as bounded Unicode scalar
 // values so apostrophes, accented names and emoji round-trip on either encoding.
@@ -261,7 +266,20 @@ pub(crate) fn run<const N: usize>(path: &Path, query: &str) -> Result<Option<[u6
                         null_mut(),
                     )
                 };
-                return if status == 0 { Ok(result) } else { Err(()) };
+                if status != 0 {
+                    // Failed multi-statement writes must not poison the next pooled request.
+                    unsafe {
+                        (api.exec)(
+                            pooled.db,
+                            c"ROLLBACK".as_ptr(),
+                            None,
+                            null_mut(),
+                            null_mut(),
+                        );
+                    }
+                    return Err(());
+                }
+                return Ok(result);
             }
         }
     }

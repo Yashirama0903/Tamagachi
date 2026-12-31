@@ -79,7 +79,7 @@ unsafe fn paint(a: Actor, at: Point, pose: Pose, beat: u8) {
         drawing::present_as(f.h, f.side, pose, at, f.kind, f.sparkle);
     }
 }
-unsafe fn finish(d: Duo) {
+unsafe fn finish(d: Duo, completed: bool) {
     let s = state();
     for a in d.actors {
         if a.h == s.owner {
@@ -96,8 +96,11 @@ unsafe fn finish(d: Duo) {
             SetTimer(f.h, ANIMATE, 1700, 0);
         }
     }
-    let delay = if d.beat >= d.duration().0 && d.path.is_empty() {
+    let delay = if completed {
         let pair = d.actors.map(|a| a.kind);
+        if d.automatic && journal::complete(pair, d.activity as usize).is_err() {
+            edit(|s| s.save_error = true)
+        }
         LAST.with(|v| v.set(Some((pair, d.activity))));
         let seed = s.profile.map_or(0, |p| p.seed);
         9000 + behavior::drive::sample(seed, pair[0], ROUND.with(Cell::get) as u32) % 9000
@@ -108,7 +111,7 @@ unsafe fn finish(d: Duo) {
 }
 pub(in crate::platform) unsafe fn cancel() {
     if let Some(d) = DUO.with(|v| v.take()) {
-        finish(d)
+        finish(d, false)
     }
 }
 pub(in crate::platform) fn available(s: State) -> bool {
@@ -275,7 +278,15 @@ unsafe fn plan(request: Option<Activity>, n: usize) -> Option<Duo> {
     others.sort_by_key(|a| {
         let repeat =
             auto && last.is_some_and(|(p, _)| p.contains(&a.kind) && p.contains(&anchor.kind));
-        (repeat, route::distance(a.at, anchor.at) as i32)
+        let familiarity = if auto && n % 3 != 0 {
+            journal::score(anchor.kind, a.kind) as i32 * side / 12
+        } else {
+            0
+        };
+        (
+            repeat,
+            route::distance(a.at, anchor.at) as i32 - familiarity,
+        )
     });
     let gap = side - side / 5;
     for &visitor in &group[1..] {
@@ -358,12 +369,45 @@ pub(in crate::platform) unsafe fn start(request: Option<Activity>) -> bool {
         }
         return false;
     };
+    if d.automatic {
+        let [visitor, host] = d.actors;
+        let seed = s.profile.unwrap().seed;
+        let familiar = journal::score(host.kind, visitor.kind);
+        let shy = behavior::temper(visitor.kind, seed) == behavior::Temper::Timid;
+        let tired = behavior::care(visitor.kind).energy < 18;
+        let hesitant = shy || tired;
+        let affection = journal::genes(visitor.kind, seed).weight(crate::genome::Axis::Affection);
+        let roll = behavior::drive::sample(seed, visitor.kind, n as u32) % 100;
+        if hesitant && n % 2 == 1 && roll > 55 + affection + familiar as u32 {
+            paint(host, host.at, Pose::Act(Trick::Stretch, 0, false), 0);
+            paint(
+                visitor,
+                visitor.at,
+                if tired {
+                    Pose::Nap(0)
+                } else {
+                    Pose::Act(Trick::Shy, 0, host.at.x > visitor.at.x)
+                },
+                0,
+            );
+            for a in d.actors {
+                SetTimer(a.h, ANIMATE, 145, 0);
+            }
+            journal::remember(visitor.kind, "Wanted a little space");
+            ROUND.with(|v| v.set(n.wrapping_add(1)));
+            schedule(6100);
+            return true;
+        }
+        journal::remember(host.kind, "Invited a friend over");
+        paint(host, host.at, Pose::Bounce(0), 0);
+    }
     for a in d.actors {
         KillTimer(a.h, ANIMATE);
     }
     ROUND.with(|v| v.set(n.wrapping_add(1)));
+    let delay = if d.automatic { 450 } else { 74 };
     DUO.with(|v| v.replace(Some(d)));
-    schedule(74);
+    schedule(delay);
     true
 }
 pub(in crate::platform) unsafe fn tick() {
@@ -385,14 +429,14 @@ pub(in crate::platform) unsafe fn tick() {
                     route::distance(center(pos(a.h), d.side), cursor()) < d.side as f64 * 0.53
                 })))
     {
-        finish(d);
+        finish(d, false);
         return;
     }
     let delay = if let Some(&target) = d.path.last() {
         let old = pos(visitor.h);
         let next = behavior::toward(old, target, (d.side / 6).max(6));
         if !route::clear(old, next, d.work, d.side) {
-            finish(d);
+            finish(d, false);
             return;
         }
         if target == next {
@@ -411,7 +455,7 @@ pub(in crate::platform) unsafe fn tick() {
     } else {
         let (duration, delay) = d.duration();
         if d.beat >= duration {
-            finish(d);
+            finish(d, true);
             return;
         }
         for (a, (p, pose)) in d.actors.into_iter().zip(d.poses()) {
@@ -524,6 +568,8 @@ pub(in crate::platform) unsafe fn exercise() {
     }
     // The timer alone must bring the pair together, even without a menu.
     edit(|s| s.rest_until = None);
+    ROUND.with(|v| v.set(0));
+    let before = journal::score(s.kind, Species::Dragon);
     LAST.with(|v| v.set(None));
     window(owner, WM_TIMER, SOCIAL, 0);
     assert!(paired(owner) && paired(other));
@@ -535,6 +581,10 @@ pub(in crate::platform) unsafe fn exercise() {
     }
     assert!(!playing());
     assert!(LAST.with(Cell::get).is_some());
+    assert_eq!(
+        journal::score(s.kind, Species::Dragon),
+        (before + 1).min(100)
+    );
     // Companions can interrupt a nap too, without losing the selected pet.
     command(owner, 73);
     tick();

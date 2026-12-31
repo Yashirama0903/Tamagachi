@@ -353,6 +353,20 @@ impl<'a> Paper<'a> {
             );
             button = format!("Choose {} as my main pet", names::label(k));
         }
+        if unlocked {
+            self.lens(18, 274, 300, 34, 17, TILE, hover() == 85);
+            self.text(
+                18,
+                278,
+                300,
+                14,
+                WHITE,
+                true,
+                true,
+                "Pet journal & friendships",
+            );
+            self.text(16, 310, 304, 13, MUTED, false, true, journal::reason(k));
+        }
         if !button.is_empty() {
             self.lens(18, 227, 300, 38, 19, MINT, hover() == 26);
             self.text(18, 232, 300, 15, INK, true, true, &button);
@@ -537,6 +551,12 @@ impl<'a> Paper<'a> {
     }
 }
 fn page_height(s: State) -> i32 {
+    if s.picker
+        && s.detail
+            .is_some_and(|k| s.profile.is_some_and(|p| p.allowed(k)))
+    {
+        return 342;
+    }
     cards::height(s).unwrap_or(match s.page {
         Page::Ask(_) => 109,
         Page::Care if s.game.is_some() => 62,
@@ -571,6 +591,12 @@ pub fn hit(x: i32, y: i32) -> u32 {
         return 25;
     }
     if let Some(k) = s.detail {
+        if (18..318).contains(&x)
+            && (274..308).contains(&y)
+            && s.profile.is_some_and(|p| p.allowed(k))
+        {
+            return 85;
+        }
         if (123..276).contains(&x)
             && (117..150).contains(&y)
             && s.profile.is_none_or(|p| p.allowed(k))

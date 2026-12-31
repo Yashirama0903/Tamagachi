@@ -39,6 +39,19 @@ pub(super) fn decide(
         let mind = &mut minds[k as usize];
         let roll = sample(seed ^ t as u32, k, mind.turn);
         let action = mind.choose(k, seed, c, m, mobile, roll);
+        journal::remember(
+            k,
+            match action {
+                Run => "Out for a sprint",
+                Explore => "Exploring the desktop",
+                Inspect => "Looking for a perch",
+                Trick => "Practising a trick",
+                Groom => "Freshening up",
+                Nap => "Taking a rest",
+                Express => "Watching the room",
+                Favorite => "Enjoying a favorite activity",
+            },
+        );
         slot.set(minds);
         (action, roll)
     })
@@ -81,6 +94,8 @@ impl Mind {
         mobile: bool,
         roll: u32,
     ) -> Intent {
+        use crate::genome::Axis::*;
+        let genes = journal::genes(k, seed);
         let active = vigorous(c);
         let curious = k == Species::Cat;
         let sprinter = matches!(k, Species::Dog | Species::Rabbit | Species::Dragon);
@@ -92,24 +107,36 @@ impl Mind {
                 if !active {
                     0
                 } else {
-                    12 + 15 * u32::from(sprinter)
+                    8 + genes.weight(Boldness)
+                        + 15 * u32::from(sprinter)
                         + 12 * u32::from(eager)
                         + u32::from(c.mood < 40) * 10
                 },
             ),
             (Explore, if active { 21 } else { 4 }),
-            (Inspect, if curious { 21 } else { 6 }),
-            (Trick, if active { 16 } else { 3 }),
-            (Groom, 12),
             (
-                Nap,
-                if !active {
-                    38
-                } else if k == Species::Panda || m.favorite == 13 {
-                    17
+                Inspect,
+                genes.weight(Curiosity) + if curious { 16 } else { 2 },
+            ),
+            (
+                Trick,
+                if active {
+                    9 + genes.weight(Mischief)
                 } else {
                     3
                 },
+            ),
+            (Groom, 12),
+            (
+                Nap,
+                genes.weight(Rest) / 2
+                    + if !active {
+                        38
+                    } else if k == Species::Panda || m.favorite == 13 {
+                        17
+                    } else {
+                        3
+                    },
             ),
             (Express, 14),
             (Favorite, if m.favorite == 0 { 0 } else { 11 }),
