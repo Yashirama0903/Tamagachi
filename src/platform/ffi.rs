@@ -91,6 +91,13 @@ pub fn wide(s: &str) -> Vec<u16> {
 extern "system" {
     pub fn GetModuleHandleW(name: *const u16) -> Handle;
     pub fn CreateMutexW(attr: *const c_void, owned: i32, name: *const u16) -> Handle;
+    pub fn CreateEventW(
+        attr: *const c_void,
+        manual_reset: i32,
+        initial: i32,
+        name: *const u16,
+    ) -> Handle;
+    pub fn SetEvent(event: Handle) -> i32;
     pub fn GetLastError() -> u32;
     pub fn CloseHandle(h: Handle) -> i32;
 }
@@ -115,7 +122,14 @@ extern "system" {
         instance: Handle,
         param: *const c_void,
     ) -> Handle;
-    pub fn FindWindowW(class: *const u16, name: *const u16) -> Handle;
+    pub fn MsgWaitForMultipleObjectsEx(
+        count: u32,
+        objects: *const Handle,
+        ms: u32,
+        mask: u32,
+        flags: u32,
+    ) -> u32;
+    pub fn PeekMessageW(m: *mut Message, h: Handle, min: u32, max: u32, remove: u32) -> i32;
     pub fn SetCursor(icon: Handle) -> Handle;
     pub fn LoadCursorW(instance: Handle, id: usize) -> Handle;
     pub fn DefWindowProcW(h: Handle, msg: u32, wp: usize, lp: isize) -> isize;

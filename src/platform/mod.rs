@@ -43,6 +43,8 @@ const CLASS: &str = "Tamagachi.Pip.Overlay.v4";
 const NAME: &str = "Tamagachi";
 const TRAY: u32 = 0x8001;
 const REVEAL: u32 = 0x8002;
+const KEEP_ABOVE: u32 = 15;
+const PET_LAYER: u32 = 62;
 const ANIMATE: usize = 1;
 const DRAG: usize = 2;
 const RECONNECT: usize = 3;
@@ -725,6 +727,27 @@ unsafe fn show(h: Handle, visible: bool) {
     layer(h);
     pose(h, Pose::Idle)
 }
+// Changing the preferred layer should not stop fetch or dismiss a timer alert.
+// A drag, fetch or an alarm can still lift the selected pet temporarily.
+unsafe fn set_pet_layer(h: Handle, above: bool) {
+    edit(|s| s.on_top = above);
+    if above && state().hidden {
+        show(h, true);
+    } else {
+        friends::update_layers();
+    }
+    store_care();
+    let s = state();
+    if !above && s.panel_open && s.page == Page::Care && s.game.is_none() && !s.picker {
+        // The care panel normally holds its owner on top while open.
+        panel::close();
+    } else {
+        layer(h);
+        if s.panel_open {
+            panel::paint(h);
+        }
+    }
+}
 unsafe fn command(h: Handle, id: u32) {
     if state().profile.is_none() && !matches!(id, 0 | 7 | 20 | 25 | 26 | 28 | 30..=35) {
         edit(|s| s.picker = true);
@@ -732,6 +755,11 @@ unsafe fn command(h: Handle, id: u32) {
         return;
     }
     if id == 0 {
+        return;
+    }
+    if matches!(id, KEEP_ABOVE | PET_LAYER) {
+        let s = state();
+        set_pet_layer(h, !s.on_top || (id == PET_LAYER && s.hidden));
         return;
     }
     social::cancel();
@@ -839,10 +867,6 @@ unsafe fn command(h: Handle, id: u32) {
             }
         }
         12 => fetch::start(h),
-        15 => {
-            edit(|s| s.on_top = !s.on_top);
-            layer(h);
-        }
         16 => {
             panel::close();
             show(h, true);
@@ -941,10 +965,10 @@ unsafe fn command(h: Handle, id: u32) {
     {
         SetTimer(h, DISMISS, 12000, 0);
     }
-    if matches!(id, 2..=6 | 14 | 15 | 18) {
+    if matches!(id, 2..=6 | 14 | 18) {
         friends::sync();
     }
-    if matches!(id, 4..=6 | 14 | 15 | 18) {
+    if matches!(id, 4..=6 | 14 | 18) {
         store_care();
     }
 }
@@ -959,6 +983,16 @@ unsafe fn build_menu(s: State) -> Handle {
     if s.profile.is_none() {
         item(24, 0, "Choose main pet");
     } else {
+        item(
+            PET_LAYER as usize,
+            0,
+            if s.on_top && !s.hidden {
+                "&Send pets to back"
+            } else {
+                "Bring pets to fr&ont"
+            },
+        );
+        item(0, 0x800, "");
         if s.game.is_some() {
             item(17, 0, "End fetch");
         }
@@ -1011,7 +1045,11 @@ unsafe fn build_menu(s: State) -> Handle {
             let opt = |id, flags, label: &str| {
                 AppendMenuW(options, flags, id, wide(label).as_ptr());
             };
-            opt(15, if s.on_top { 8 } else { 0 }, "Keep above apps");
+            opt(
+                KEEP_ABOVE as usize,
+                if s.on_top { 8 } else { 0 },
+                "Keep above apps",
+            );
             opt(14, if s.stay { 8 } else { 0 }, "Stay in place");
             opt(2, if s.paused { 8 } else { 0 }, "Pause motion");
             opt(3, 0, "Reset position");
@@ -1068,9 +1106,14 @@ unsafe extern "system" fn window(h: Handle, msg: u32, wp: usize, lp: isize) -> i
             drop_pet(h)
         }
         RIGHT_UP => menu(h),
+        // Reopening the app provides access to the layer button even when
+        // the tray is unavailable and every pet is behind another window.
         REVEAL => {
-            command(h, 3);
-            command(h, 24);
+            if s.page == Page::Alarm {
+                focus::reveal(h);
+            } else {
+                command(h, 24);
+            }
         }
         TRAY => match lp as u32 {
             UP | RIGHT_UP | 0x7b => menu(h),
@@ -1303,33 +1346,67 @@ unsafe fn open() -> Result<Handle, &'static str> {
     }
     Ok(h)
 }
+// A second launch should wake only the instance holding our session lock.
+// The auto-reset event also remembers a request made while windows are loading.
+unsafe fn next_message(h: Handle, reveal: &mut Handle, m: &mut Message) -> bool {
+    const QS_ALLINPUT: u32 = 0x04ff;
+    const MWMO_INPUTAVAILABLE: u32 = 4;
+    const PM_REMOVE: u32 = 1;
+    const WM_QUIT: u32 = 0x12;
+    while *reveal != 0 {
+        match MsgWaitForMultipleObjectsEx(1, reveal, u32::MAX, QS_ALLINPUT, MWMO_INPUTAVAILABLE) {
+            0 => {
+                PostMessageW(h, REVEAL, 0, 0);
+            }
+            1 => {
+                // A sent message may wake us without leaving anything queued.
+                if PeekMessageW(m, 0, 0, 0, PM_REMOVE) != 0 {
+                    return m.msg != WM_QUIT;
+                }
+            }
+            // Fall back to the ordinary message loop if the event wait fails.
+            _ => *reveal = 0,
+        }
+    }
+    GetMessageW(m, 0, 0, 0) > 0
+}
+
 pub fn run() {
     unsafe {
         SetProcessDpiAwarenessContext(-4);
-        desktop::start();
-        let lock = CreateMutexW(null(), 0, wide(r"Local\Tamagachi.Pip.v4").as_ptr());
+        let reveal = CreateEventW(
+            null(),
+            0,
+            0,
+            wide(r"Local\Tamagachi.Pip.Reveal.v4").as_ptr(),
+        );
+        let name = wide(r"Local\Tamagachi.Pip.v4");
+        let lock = CreateMutexW(null(), 0, name.as_ptr());
         if lock != 0 && GetLastError() == 183 {
-            let existing = FindWindowW(wide(CLASS).as_ptr(), null());
-            if existing != 0 {
-                PostMessageW(existing, REVEAL, 0, 0);
+            if reveal != 0 {
+                SetEvent(reveal);
             }
-            CloseHandle(lock);
-            return;
-        }
-        match open() {
-            Ok(_) => {
-                let mut m: Message = zeroed();
-                while GetMessageW(&mut m, 0, 0, 0) > 0 {
-                    TranslateMessage(&m);
-                    DispatchMessageW(&m);
+        } else {
+            desktop::start();
+            match open() {
+                Ok(h) => {
+                    let mut event = reveal;
+                    let mut m: Message = zeroed();
+                    while next_message(h, &mut event, &mut m) {
+                        TranslateMessage(&m);
+                        DispatchMessageW(&m);
+                    }
                 }
-            }
-            Err(reason) => {
-                MessageBoxW(0, wide(reason).as_ptr(), wide(NAME).as_ptr(), 0x10);
+                Err(reason) => {
+                    MessageBoxW(0, wide(reason).as_ptr(), wide(NAME).as_ptr(), 0x10);
+                }
             }
         }
         if lock != 0 {
             CloseHandle(lock);
+        }
+        if reveal != 0 {
+            CloseHandle(reveal);
         }
     }
 }

@@ -32,6 +32,10 @@ fn put(k: Species, v: Option<Friend>) {
     PETS.with(|c| c.set(pets));
 }
 #[cfg(test)]
+pub(super) fn test_handles() -> Vec<Handle> {
+    all().into_iter().flatten().map(|f| f.h).collect()
+}
+#[cfg(test)]
 pub(super) fn count_friends() -> usize {
     all().iter().flatten().count()
 }
@@ -264,6 +268,15 @@ unsafe fn remove(k: Species, forget: bool) {
 pub(super) unsafe fn clear(forget: bool) {
     for k in Species::ALL {
         remove(k, forget)
+    }
+}
+// Only change the stacking order. Repositioning would interrupt a walk
+// or a paired animation and could displace pets at the edges of the screen.
+pub(super) unsafe fn update_layers() {
+    for f in all().into_iter().flatten() {
+        if f.hold.is_none() {
+            layer_friend(f.h);
+        }
     }
 }
 pub(super) unsafe fn sync() {
@@ -563,8 +576,12 @@ pub(super) unsafe fn exercise(at: Point) {
         assert_eq!(all().iter().flatten().filter(|a| a.h == f.h).count(), 1);
         tick(f);
     }
+    let mut pets = test_handles();
+    pets.push(owner);
+    tests::check_group(&pets);
     clear(true);
     edit(|s| s.profile = Some(original));
+    store_care();
     pull(k, at);
     assert!(return_selected());
     assert_eq!(state().kind, k);

@@ -2,12 +2,117 @@ use super::*;
 #[link(name = "user32")]
 extern "system" {
     fn UnregisterClassW(class: *const u16, instance: Handle) -> i32;
+    fn GetMenuStringW(menu: Handle, item: u32, text: *mut u16, size: i32, flags: u32) -> i32;
     fn GetMenuState(menu: Handle, id: u32, flags: u32) -> u32;
     fn WindowFromPoint(p: Point) -> Handle;
     fn GetWindowLongW(h: Handle, index: i32) -> i32;
     fn IsWindowVisible(h: Handle) -> i32;
     fn IsWindow(h: Handle) -> i32;
 }
+#[test]
+fn layer_menu_tracks_current_visibility() {
+    unsafe {
+        for (on_top, hidden, expected) in [
+            (false, false, "Bring pets to front"),
+            (true, false, "Send pets to back"),
+            (true, true, "Bring pets to front"),
+        ] {
+            let s = State {
+                on_top,
+                hidden,
+                profile: Some(Profile::new(Species::Dog, Care::default())),
+                ..State::default()
+            };
+            let popup = build_menu(s);
+            let mut label = [0u16; 64];
+            let len = GetMenuStringW(popup, 0, label.as_mut_ptr(), 64, 0x400);
+            assert_eq!(
+                String::from_utf16_lossy(&label[..len as usize]).replace('&', ""),
+                expected
+            );
+            assert_eq!(GetMenuState(popup, PET_LAYER, 0), 0);
+            assert_eq!(
+                GetMenuState(popup, KEEP_ABOVE, 0),
+                if on_top { 8 } else { 0 }
+            );
+            DestroyMenu(popup);
+        }
+    }
+}
+
+unsafe fn check_layer(h: Handle, above: bool) {
+    let styles = GetWindowLongW(h, -20) as u32;
+    assert_eq!(styles & WS_EX_TOPMOST != 0, above);
+    assert_ne!(styles & WS_EX_NOACTIVATE, 0);
+    assert_ne!(IsWindowVisible(h), 0);
+}
+
+// Called by the native overlay test while all six real windows are present.
+pub(super) unsafe fn check_group(handles: &[Handle]) {
+    let owner = state().owner;
+    assert_eq!(handles.len(), 6);
+    assert!(!state().on_top);
+    let locations = handles.iter().map(|&h| pos(h)).collect::<Vec<_>>();
+    let fg = GetForegroundWindow();
+    let original = state().care;
+    // Exercise the same event wait as a second launch without signaling a
+    // running player's copy. Drain any already queued messages first.
+    let signal = CreateEventW(null(), 0, 0, null());
+    assert_ne!(signal, 0);
+    assert_ne!(SetEvent(signal), 0);
+    let mut event = signal;
+    let mut m: Message = zeroed();
+    let limit = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    loop {
+        assert!(std::time::Instant::now() < limit);
+        assert!(next_message(owner, &mut event, &mut m));
+        DispatchMessageW(&m);
+        if m.msg == REVEAL && m.window == owner {
+            break;
+        }
+    }
+    CloseHandle(signal);
+    assert!(state().panel_open);
+    let dpi = GetDpiForWindow(owner);
+    let click_layer = || {
+        panel::proc(
+            state().panel,
+            UP,
+            0,
+            ((scale(335, dpi) << 16) | scale(176, dpi)) as isize,
+        );
+    };
+    click_layer();
+    assert!(state().on_top && state().panel_open);
+    for &h in handles {
+        check_layer(h, true);
+    }
+    assert_eq!(GetForegroundWindow(), fg);
+    click_layer();
+    assert!(!state().on_top && !state().panel_open);
+    for (i, &h) in handles.iter().enumerate() {
+        check_layer(h, false);
+        assert_eq!(pos(h), locations[i]);
+    }
+    assert_eq!(state().care, original);
+    // Simulate a working tray for hide, even on restricted desktops.
+    let tray = state().tray;
+    edit(|s| s.tray = true);
+    show(owner, false);
+    edit(|s| s.tray = tray);
+    for &h in handles {
+        assert_eq!(IsWindowVisible(h), 0);
+    }
+    command(owner, PET_LAYER);
+    for &h in handles {
+        check_layer(h, true);
+    }
+    command(owner, KEEP_ABOVE);
+    for &h in handles {
+        check_layer(h, false);
+    }
+}
+
 #[test]
 fn negative_coordinates_and_small_work_area() {
     let r = Rect {
@@ -75,7 +180,19 @@ fn live_overlay() {
         }
         assert_eq!(GetMenuState(popup, 70, 0), u32::MAX);
         DestroyMenu(popup);
-        let initial = pos(h);
+        let home = pos(h);
+        // Move the hit test away from the notification corner. Windows
+        // system popups can cover even topmost application windows there.
+        let work = monitor(home).work;
+        let initial = route::safe(
+            Point {
+                x: work.left + (work.right - work.left) * 2 / 3,
+                y: work.top + (work.bottom - work.top) / 2,
+            },
+            work,
+            state().side,
+        );
+        SetWindowPos(h, 0, initial.x, initial.y, 0, 0, MOVE_ONLY);
         let front = CreateWindowExW(
             WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
             wide("BUTTON").as_ptr(),
@@ -104,6 +221,12 @@ fn live_overlay() {
         println!("Test window {front}, hit {top}, pet {h}, lower neighbour {below}");
         assert_ne!(top, h);
         assert_eq!(below, h, "pet stays behind the test app");
+        let fg = GetForegroundWindow();
+        command(h, PET_LAYER);
+        assert_eq!(WindowFromPoint(center(initial, state().side)), h);
+        assert_eq!(GetForegroundWindow(), fg);
+        command(h, PET_LAYER);
+        assert_ne!(WindowFromPoint(center(initial, state().side)), h);
         DestroyWindow(front);
         let styles = GetWindowLongW(h, -20) as u32;
         assert_eq!(styles & 0x08080088, 0x08080080);
@@ -175,6 +298,10 @@ fn live_overlay() {
         click(211, 266);
         assert!(state().game.is_some());
         assert_ne!(state().ball, 0);
+        command(h, PET_LAYER);
+        assert!(state().game.is_some());
+        check_layer(h, true);
+        command(h, PET_LAYER);
         fetch::simulate(h);
         assert_eq!(state().care.energy, 77);
         assert!(!state().panel_open);
@@ -249,7 +376,7 @@ fn live_overlay() {
         }
         command(h, 5);
         command(h, 3);
-        assert_eq!(pos(h), p);
+        assert_eq!(pos(h), home);
         edit(|s| {
             s.rest_until = None;
             s.walk = 0;
@@ -259,7 +386,7 @@ fn live_overlay() {
         }
         let start = pos(h);
         command(h, 24);
-        click(118, 335);
+        click(63, 335);
         assert!(matches!(state().pose, Pose::Trot(..)));
         animate(h);
         if (cursor().x - center(start, state().side).x).abs() > state().side {
@@ -307,6 +434,10 @@ fn live_overlay() {
         animate(h);
         assert!(state().panel_open);
         assert_eq!(state().pose, Pose::Clock(0, false));
+        command(h, PET_LAYER);
+        command(h, PET_LAYER);
+        assert_eq!(state().page, Page::Alarm);
+        assert!(state().panel_open);
         assert_ne!(GetWindowLongW(h, -20) & 8, 0);
         assert_eq!(GetForegroundWindow(), fg);
         click(65, 102);
@@ -327,6 +458,8 @@ fn live_overlay() {
         click(244, 382);
         biome::exercise();
         assert_eq!(state().kind, Species::RedPanda);
+        command(h, PET_LAYER);
+        assert!(state().on_top);
         let last = state();
         command(h, 7);
         assert_eq!(IsWindow(h), 0);
@@ -338,6 +471,11 @@ fn live_overlay() {
         let again = open().unwrap();
         assert_eq!(names::label(Species::RedPanda), "Scout");
         assert!(friends::any(), "companion restored with the save");
+        assert!(state().on_top);
+        check_layer(again, true);
+        for friend in friends::test_handles() {
+            check_layer(friend, true);
+        }
         command(again, 61);
         assert!(!friends::any());
         friends::restore();
@@ -356,6 +494,7 @@ fn live_overlay() {
             let original = state();
             edit(|s| {
                 s.kind = Species::Panda;
+                s.on_top = false;
                 s.care.full = 91;
                 s.care.energy = 55;
                 s.care.bond = 59;
@@ -574,7 +713,10 @@ fn six_pet_session() {
         assert_ne!(SetTimer(h, 901, 30000, 0), 0);
         let mut m: Message = zeroed();
         let (mut frames, mut together) = (0, 0);
-        while GetMessageW(&mut m, 0, 0, 0) > 0 {
+        let signal = CreateEventW(null(), 0, 0, null());
+        assert_ne!(signal, 0);
+        let mut event = signal;
+        while next_message(h, &mut event, &mut m) {
             if m.msg == WM_TIMER {
                 if m.wp == 901 {
                     break;
@@ -589,6 +731,8 @@ fn six_pet_session() {
             TranslateMessage(&m);
             DispatchMessageW(&m);
         }
+        assert_eq!(event, signal);
+        CloseHandle(signal);
         let seconds = start.elapsed().as_secs_f64();
         let usage = 100. * (cpu() - first) / seconds;
         let mut ram: Counters = zeroed();

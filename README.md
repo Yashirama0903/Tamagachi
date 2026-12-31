@@ -4,7 +4,7 @@ An offline desktop companion for Windows 11 x64. The portable app uses Rust, Win
 
 ## Start with one pet
 
-Exit any older build by right-clicking the pet and choosing **Exit Tamagachi**. Extract the v0.9.0 ZIP and open **Tamagachi.exe**. This preview build is unsigned.
+Exit any older build by right-clicking the pet and choosing **Exit Tamagachi**. Extract the v0.9.1 ZIP and open **Tamagachi.exe**. This preview build is unsigned.
 
 Pick a portrait to preview a pet. Use **Back** to look around. Choose **Name pet (optional)** to set a nickname. You can also click your pet and choose **Rename** later. Leave the box empty and save to restore the original name. The green confirmation button locks in your permanent main pet. You can switch to earned friends later. Only the main pet advances quests.
 
@@ -29,6 +29,14 @@ Each pet also has a hidden trait assigned when the profile is created. Its effec
 Friends remain on the desktop when the widget closes. Their placement is saved locally and restored on launch. They take short walks, pant, lick a paw, clean an ear and yawn. Pause, size, Stay and Keep above apps apply to the group. Extra pets settle down during a timer session.
 
 The profile seed gives each species a stable coat pattern and a 25% chance of a shiny palette with twinkling accents. Existing profiles keep the same starter and progress.
+
+## Bring pets to the foreground
+
+Click a pet and choose **Bring to front** on its care card. All your desktop pets stay above ordinary app windows until you choose **Send to back**. The setting is saved when you quit. The biome stays on the desktop.
+
+If another app covers the pets, open **Tamagachi.exe** again to bring up the care card without resetting their positions. You can also right-click the selected pet or its tray icon and choose **Bring pets to front** or **Send pets to back**. The existing **Size and movement** > **Keep above apps** checkmark follows the same setting.
+
+Dragging, fetch and a timer alert can temporarily bring the selected pet forward even in desktop mode. Exclusive full-screen apps can cover Windows overlays.
 
 ## Tricks and playmates
 
@@ -99,4 +107,4 @@ cargo build --release --locked
 cargo run --example package --locked
 ```
 
-The icon packager creates `dist/v0.9.0/Tamagachi.exe`. Add the launch notes from `docs/Start-Here.txt` beside the executable before zipping. See [v0.9.0 verification](docs/v0.9.0.md), [v0.8.0 verification](docs/v0.8.0.md), [v0.7.0 verification](docs/v0.7.0.md), [v0.6.0 verification](docs/v0.6.0.md), [v0.5.0 verification](docs/v0.5.0.md), [v0.4.0 verification](docs/v0.4.0.md), [v0.3.0 verification](docs/v0.3.0.md), [v0.2.0 checks](docs/v0.2.0.md), [original overlay](docs/phase-1.md) and the [project specification](docs/tamagotchi-codex-spec.md). Future milestones include genetics and parkour.
+The icon packager creates `dist/v0.9.1/Tamagachi.exe`. Add the launch notes from `docs/Start-Here.txt` beside the executable before zipping. See [v0.9.1 verification](docs/v0.9.1.md), [v0.9.0 verification](docs/v0.9.0.md), [v0.8.0 verification](docs/v0.8.0.md), [v0.7.0 verification](docs/v0.7.0.md), [v0.6.0 verification](docs/v0.6.0.md), [v0.5.0 verification](docs/v0.5.0.md), [v0.4.0 verification](docs/v0.4.0.md), [v0.3.0 verification](docs/v0.3.0.md), [v0.2.0 checks](docs/v0.2.0.md), [original overlay](docs/phase-1.md) and the [project specification](docs/tamagotchi-codex-spec.md). Future milestones include genetics and parkour.

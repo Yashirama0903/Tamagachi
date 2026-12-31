@@ -27,17 +27,18 @@ impl Button {
     }
 }
 const CLOSE: Button = Button(20, 284, 12, 36, 36);
-const CARE: [Button; 10] = [
+const CARE: [Button; 11] = [
     Button(27, 16, 64, 68, 32),
     Button(25, 92, 64, 74, 32),
     Button(10, 16, 236, 70, 68),
     Button(11, 94, 236, 70, 68),
     Button(12, 172, 236, 70, 68),
     Button(13, 250, 236, 70, 68),
-    Button(18, 16, 316, 190, 38),
-    Button(28, 214, 316, 106, 38),
+    Button(18, 16, 316, 94, 38),
+    Button(28, 242, 316, 78, 38),
     Button(40, 16, 362, 160, 38),
     Button(60, 184, 362, 136, 38),
+    Button(PET_LAYER, 118, 316, 116, 38),
 ];
 pub const PRESETS: [(u64, u64); 3] = [(15, 5), (25, 5), (50, 10)];
 fn timer(c: focus::Clock) -> [Button; 10] {
@@ -390,7 +391,18 @@ impl Paper {
             self.icon(b.1 + 35, b.2 + 21, i);
             self.text(b.1, b.2 + 38, 70, 14, TEXT, true, true, label);
         }
-        self.chip(CARE[6], "Roam now", MINT, BASE, 15);
+        self.chip(CARE[6], "Roam now", MINT, BASE, 14);
+        self.chip(
+            CARE[10],
+            if s.on_top {
+                "Send to back"
+            } else {
+                "Bring to front"
+            },
+            if s.on_top { 0x234654 } else { 0x393756 },
+            if s.on_top { MINT } else { 0xdecfff },
+            14,
+        );
         self.chip(CARE[7], "Rename", TILE, TEXT, 14);
         let active = s.clock.active();
         let label = if active {
@@ -520,6 +532,24 @@ impl Paper {
             if c.active() { 0xffa5b7 } else { TEXT },
             15,
         );
+    }
+}
+#[test]
+fn layer_control_leaves_roam_and_rename_separate() {
+    for on_top in [false, true] {
+        let s = State {
+            on_top,
+            ..State::default()
+        };
+        for x in 0..336 {
+            let id = match x {
+                16..=109 => 18,
+                118..=233 => PET_LAYER,
+                242..=319 => 28,
+                _ => 0,
+            };
+            assert_eq!(hit(s, x, 335), id);
+        }
     }
 }
 #[test]

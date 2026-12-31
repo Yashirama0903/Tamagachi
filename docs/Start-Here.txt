@@ -1,8 +1,15 @@
-Tamagachi v0.9.0  |  Windows 11 x64  |  Portable preview
+Tamagachi v0.9.1  |  Windows 11 x64  |  Portable preview
 
 Right-click your old pet and choose Exit Tamagachi. Extract this ZIP
 to a new folder and open Tamagachi.exe. This build is unsigned.
 Your existing local save is reused. Choose a starter on first launch.
+
+BRING PETS TO THE FRONT
+Click a pet and choose Bring to front to keep all pets above your
+apps. Choose Send to back to put them on the desktop again.
+If your pets are behind a window, open Tamagachi.exe again to see
+the care card. You can also right-click the selected pet or its tray
+icon and choose Bring pets to front. The app remembers your choice.
 
 TRY A TRICK
 Right-click your selected pet and choose Show a trick. Try Roll over
