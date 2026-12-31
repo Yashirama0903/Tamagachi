@@ -186,7 +186,7 @@ unsafe fn enter(h: Handle) {
         s.arrival = Some(Arrival { home, start, end });
     });
     KillTimer(h, ANIMATE);
-    if s.paused || !draw(h, start, s.side, Pose::Climb(0)) {
+    if s.paused || s.settings.reduced() || !draw(h, start, s.side, Pose::Climb(0)) {
         reveal(h);
         return;
     }
@@ -255,7 +255,14 @@ pub(super) unsafe fn control(h: Handle, id: u32) {
         return;
     }
     let mut c = state().clock;
+    let resuming = c.paused > 0;
     c.event(id, now());
+    if matches!(id, 45 | 47 | 48 | 49) && !resuming && c.paused == 0 {
+        cues::emit(
+            state().kind,
+            if c.relax { Event::Break } else { Event::Study },
+        );
+    }
     c.store();
     edit(|s| s.clock = c);
     if matches!(id, 41..=44 | 50..=53) {
@@ -294,8 +301,16 @@ pub(super) unsafe fn tick(h: Handle) {
         if s.hidden {
             show(h, true)
         }
+        cues::emit(s.kind, Event::Alarm);
         enter(h);
     } else {
+        if s.clock.paused == 0 {
+            if remain == 60 {
+                cues::emit(s.kind, Event::Minute);
+            } else if remain * 2 == s.clock.duration {
+                cues::emit(s.kind, Event::Half);
+            }
+        }
         if !s.hidden && s.game.is_none() {
             pose(h, Pose::Clock(remain as u16, s.clock.relax));
         }

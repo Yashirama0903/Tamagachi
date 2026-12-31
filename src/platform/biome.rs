@@ -377,7 +377,7 @@ unsafe extern "system" fn proc(h: Handle, msg: u32, wp: usize, lp: isize) -> isi
         WM_TIMER if wp == TIMER => {
             let s = state();
             let full = fullscreen(h);
-            let slow = full || s.paused;
+            let slow = full || s.paused || s.settings.reduced();
             let want_ms = if slow { 2000 } else { 140 };
             if get().timer_ms != want_ms {
                 change(|v| v.timer_ms = want_ms);
@@ -386,7 +386,7 @@ unsafe extern "system" fn proc(h: Handle, msg: u32, wp: usize, lp: isize) -> isi
             if full {
                 return 0;
             }
-            if !s.paused {
+            if !s.paused && !s.settings.reduced() {
                 change(|v| v.frame = v.frame.wrapping_add(1));
                 paint(h);
             } else {

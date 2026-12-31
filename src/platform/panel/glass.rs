@@ -86,6 +86,7 @@ impl Paper<'_> {
         let (w, h) = (w as f32, h as f32);
         let r = (r as f32).min(w.min(h) * 0.5);
         let spot = (GLINT.with(Cell::get) * 24 + 12 - x) as f32;
+        let contrast = state().settings.opaque();
         let bright = matches!(tint, MINT | 0xffd38a);
         self.with_pixels(|buf| {
             for j in top..end_y {
@@ -119,6 +120,11 @@ impl Paper<'_> {
                     let body = mix(body, 0xc1f5ff, curvature * (0.06 + 0.16 * reflected));
                     let rim = (1.8 - d * scale).clamp(0., 1.);
                     let color = mix(body, 0xf2ffff, rim * (0.20 + 0.62 * reflected.powi(2)));
+                    let color = if contrast && !bright {
+                        mix(if hot { 0x213c5a } else { 0x080c1c }, WHITE, rim)
+                    } else {
+                        color
+                    };
                     let alpha = if bright || *out == 0 { 255u32 } else { 239u32 };
                     *out = (alpha << 24) | mix(*out, color, 0.5 + d * scale);
                 }

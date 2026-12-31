@@ -188,6 +188,7 @@ pub unsafe fn present_as(
         }
         let slice = std::slice::from_raw_parts_mut(surf.bits, (side * side) as usize);
         scaled_pet_styled(pose, side as usize, slice, kind, seed, sparkle);
+        super::cues::decorate(slice, side as usize, kind, pose);
         #[cfg(test)]
         if matches!(pose, Pose::Clock(..)) && side >= 80 {
             if let Ok(folder) = std::env::var("TAMAGACHI_PREVIEW") {

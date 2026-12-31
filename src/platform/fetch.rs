@@ -445,6 +445,7 @@ unsafe fn create() -> Handle {
     )
 }
 pub(super) unsafe fn start(h: Handle) {
+    cues::emit(state().kind, Event::Fetch);
     if state().hidden {
         show(h, true)
     }
@@ -467,7 +468,7 @@ pub(super) unsafe fn start(h: Handle) {
     });
     KillTimer(h, ANIMATE);
     layer(h);
-    draw(h, at, s.side, Pose::Idle);
+    draw(h, at, s.side, Pose::Happy);
     panel::open(h);
     SetTimer(h, END_FETCH, 15000, 0);
     ShowWindow(ball, SW_SHOWNOACTIVATE);

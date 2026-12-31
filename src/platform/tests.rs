@@ -701,7 +701,23 @@ fn six_pet_session() {
         let h = open().unwrap();
         let r = monitor(pos(h)).work;
         let side = state().side;
-        for (i, k) in Species::ALL.into_iter().enumerate() {
+        let n = if std::env::var_os("TAMAGACHI_SOLO").is_some() {
+            1
+        } else {
+            6
+        };
+        let biome_on = std::env::var_os("TAMAGACHI_BIOME").is_some();
+        if biome_on {
+            biome::toggle();
+            assert!(biome::bounds().is_some());
+        }
+        let duration = if std::env::var_os("TAMAGACHI_LONG").is_some() {
+            300000
+        } else {
+            30000
+        };
+        println!("Pets {n}, biome {biome_on}, duration {duration} ms");
+        for (i, k) in Species::ALL.into_iter().take(n).enumerate() {
             let pt = Point {
                 x: r.left + (r.right - r.left) / 3 + (i as i32 % 3) * side * 2,
                 y: r.top + side * (1 + i as i32 / 3 * 2),
@@ -712,10 +728,10 @@ fn six_pet_session() {
                 friends::pull(k, pt)
             }
         }
-        assert_eq!(friends::count_friends(), 5);
+        assert_eq!(friends::count_friends(), n - 1);
         let start = std::time::Instant::now();
         let first = cpu();
-        assert_ne!(SetTimer(h, 901, 30000, 0), 0);
+        assert_ne!(SetTimer(h, 901, duration, 0), 0);
         let mut m: Message = zeroed();
         let (mut frames, mut together) = (0, 0);
         let signal = CreateEventW(null(), 0, 0, null());
@@ -748,11 +764,11 @@ fn six_pet_session() {
             0
         );
         println!("{seconds:.2}s, {frames} animation ticks, {together} paired ticks. CPU {usage:.2}% of one logical core. Working set {:.2} MiB, peak {:.2} MiB.",ram.working_set as f64/1048576.,ram.peak_working_set as f64/1048576.);
-        assert_eq!(friends::count_friends(), 5);
+        assert_eq!(friends::count_friends(), n - 1);
         command(h, 7);
         std::fs::remove_file(database).unwrap();
-        assert!(seconds >= 29.9 && frames > 0);
-        if !quiet {
+        assert!(seconds >= duration as f64 / 1000. - 0.1 && frames > 0);
+        if !quiet && n > 1 {
             assert!(together > 0, "no spontaneous play during the session");
         }
     }

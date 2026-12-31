@@ -345,6 +345,7 @@ unsafe fn tick(mut f: Friend) {
         Pose::Bounce(_) => 86,
         Pose::Nap(_) => 420,
         Pose::Hungry(_) => 320,
+        Pose::Idle if s.settings.quiet() => 5600,
         Pose::Idle => 1300 + f.kind as u32 * 125,
         _ => 130,
     };

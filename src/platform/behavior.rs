@@ -82,6 +82,7 @@ pub(super) fn care(k: Species) -> Care {
 }
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Visit {
+    Jump(ledge::Jump),
     Inspect(Point, bool),
     Outing { goal: Point, fast: bool },
     Follow,
@@ -206,26 +207,69 @@ pub(super) unsafe fn idle(k: Species, at: Point, side: i32, mobile: bool) -> Cho
     let m = routines::memory(k);
     let c = care(k);
     let t = now();
+    let mobile = mobile && !s.settings.reduced();
+    if s.settings.reduced() {
+        return Choice::Stay(Pose::Blink);
+    }
     let (intent, roll) = drive::decide(k, seed, c, m, mobile, t);
     let right = roll & 0x100 != 0;
+    if c.full == 0 && c.health <= 25 {
+        return Choice::Stay(cues::emit(k, Event::Critical).unwrap_or(Pose::Hungry(0)));
+    }
     if matches!(intent, Run | Explore | Inspect) {
         let area = monitor(center(at, side)).work;
+        if s.settings.ledges() && drive::vigorous(c) && (intent == Inspect || roll % 4 == 0) {
+            if let Some(trip) = ledge::trip(at, k, side, area, roll) {
+                return Choice::Go(trip);
+            }
+        }
         if intent == Inspect {
             if let Some(v) = nearby_icon(at, side, area) {
+                cues::emit(k, Event::Inspect);
                 return Choice::Go(v);
             }
         }
         if let Some(v) = outing(at, side, area, intent == Run, roll) {
+            cues::emit(
+                k,
+                if intent == Run {
+                    Event::Run
+                } else {
+                    Event::Walk
+                },
+            );
             return Choice::Go(v);
         }
         return Choice::Stay(Pose::Act(Trick::Peek, 0, right));
     }
     if let Some(p) = reaction(c, m, t, roll) {
-        return Choice::Stay(p);
+        let e = match feeling(c, m, t) {
+            Feeling::Hungry => Event::Hungry,
+            Feeling::Lonely => Event::Lonely,
+            Feeling::Loved => Event::Loved,
+            Feeling::Bored => Event::Bored,
+            Feeling::Sleepy => Event::Sleepy,
+            Feeling::Content => Event::Content,
+        };
+        return Choice::Stay(cues::emit(k, e).unwrap_or(p));
     }
     if !s.panel_open && roll % 3 == 1 {
         if let Some(choice) = notice(temper(k, seed), at, cursor(), side, mobile) {
+            cues::emit(k, Event::Watch);
             return choice;
+        }
+    }
+    let event = match intent {
+        drive::Intent::Trick => Event::Quirk,
+        Groom => Event::Groom,
+        Nap => Event::Nap,
+        Favorite => Event::Loved,
+        _ if right => Event::Watch,
+        _ => Event::Content,
+    };
+    if let Some(p) = cues::emit(k, event) {
+        if intent != Favorite {
+            return Choice::Stay(p);
         }
     }
     let signature = || match progress::nature(k).signature {
@@ -282,6 +326,7 @@ impl Visit {
             Self::Outing { goal, .. } | Self::Inspect(goal, _) | Self::Dodge(goal, _) => {
                 goal.x >= at.x
             }
+            Self::Jump(j) => j.right(),
             Self::Follow => false,
         };
         Pose::Trot(0, right)
@@ -299,6 +344,7 @@ impl Visit {
         let mid = center(at, side);
         let d = route::distance(mid, pt);
         let (target, right, action, limit) = match self {
+            Self::Jump(j) => return j.advance(at, area, side, pt, i, h),
             Self::Outing { goal, fast } => {
                 let safe = route::safe(at, area, side);
                 if safe != at {

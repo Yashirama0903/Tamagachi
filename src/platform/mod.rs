@@ -1,12 +1,16 @@
 //! One UI thread owns the window. State is copied across callbacks so a nested
 //! Win32 message never holds a mutable borrow through a call into user32.
 mod behavior;
+mod cues;
+use cues::Event;
 mod biome;
 mod desktop;
 mod focus;
 mod friends;
 mod journal;
+mod ledge;
 mod life;
+mod settings;
 use friends::social;
 const SOCIAL: usize = 10;
 mod meadow;
@@ -71,6 +75,7 @@ struct Grab {
 #[derive(Clone, Copy, Default)]
 struct State {
     owner: Handle,
+    settings: settings::Settings,
     clock: focus::Clock,
     arrival: Option<focus::Arrival>,
     modal: bool,
@@ -250,6 +255,11 @@ unsafe fn arm(h: Handle) {
             }
         }
     };
+    let delay = if s.settings.quiet() && s.pose == Pose::Idle {
+        delay * 3
+    } else {
+        delay
+    };
     SetTimer(h, ANIMATE, delay, 0);
 }
 unsafe fn draw(h: Handle, p: Point, side: i32, pose: Pose) -> bool {
@@ -293,6 +303,7 @@ unsafe fn reposition(h: Handle, reset: bool, dpi: u32) {
     panel::paint(h);
 }
 unsafe fn grab(h: Handle, p: Point) {
+    cues::clear(state().kind);
     social::cancel();
     if state().page == Page::Alarm {
         if !state().panel_open {
@@ -496,6 +507,17 @@ unsafe fn act(h: Handle, action: Action) {
     let Some(mut p) = state().profile else { return };
     let before = care.bond;
     let mut msg = care.apply(action);
+    let g = journal::genes(p.active, journal::seed(p.active, p.seed));
+    let snack = ["Berry", "Oat", "Apple", "Honey"][(now() / 60 % 4) as usize];
+    if action == Action::Treat && !skip {
+        if snack == g.treats().0 {
+            care.mood = care.mood.saturating_add(5).min(100);
+            msg = "My favorite treat!";
+        } else if snack == g.treats().1 {
+            care.mood = care.mood.saturating_sub(3);
+            msg = "A little odd, but thanks!"
+        }
+    }
     if !skip {
         routines::record(action);
         progress::reward(&mut care, p.active, journal::seed(p.active, p.seed), action);
@@ -511,8 +533,23 @@ unsafe fn act(h: Handle, action: Action) {
         s.note = msg;
     });
     store_care();
-    let p = if skip || state().paused {
+    let event = if skip {
+        Event::Full
+    } else {
+        match action {
+            Action::Meal => Event::Meal,
+            Action::Treat if snack == g.treats().0 => Event::Delight,
+            Action::Treat => Event::Treat,
+            Action::Rub => Event::Rub,
+            Action::Fetch => Event::Catch,
+            Action::Rest => Event::Nap,
+        }
+    };
+    cues::emit(p.active, event);
+    let p = if state().paused {
         Pose::Idle
+    } else if skip {
+        Pose::Blink
     } else {
         match action {
             Action::Meal => Pose::Eat(0, false),
@@ -749,6 +786,10 @@ unsafe fn set_pet_layer(h: Handle, above: bool) {
     }
 }
 unsafe fn command(h: Handle, id: u32) {
+    if id == 87 {
+        panel::keyboard::begin(h);
+        return;
+    }
     if state().profile.is_none() && !matches!(id, 0 | 7 | 20 | 25 | 26 | 28 | 30..=35) {
         edit(|s| s.picker = true);
         panel::open(h);
@@ -777,6 +818,34 @@ unsafe fn command(h: Handle, id: u32) {
         fetch::stop();
     }
     match id {
+        100..=105 => {
+            panel::close();
+            let s = state();
+            let kind = Species::ALL[(id - 100) as usize];
+            let at = pos(h);
+            friends::pull(
+                kind,
+                Point {
+                    x: at.x + s.side * 2,
+                    y: at.y + s.side / 2,
+                },
+            );
+            return;
+        }
+        90..=93 => {
+            let mut prefs = state().settings;
+            let saved = prefs.toggle(id);
+            edit(|s| {
+                s.settings = prefs;
+                s.save_error |= !saved;
+            });
+            if state().game.is_none() && !state().clock.active() {
+                pose(h, Pose::Idle);
+            }
+            friends::sync();
+            panel::paint(h);
+            return;
+        }
         86 => {
             life::memorial(h);
             return;
@@ -1055,6 +1124,20 @@ unsafe fn build_menu(s: State) -> Handle {
         item(24, 0, "&Care and stats");
         item(25, 0, "&Pets and quests");
         item(85, 0, "Pet &journal and friendships");
+        let list = CreatePopupMenu();
+        if list != 0 {
+            for k in Species::ALL {
+                if s.profile.is_some_and(|p| p.allowed(k)) {
+                    AppendMenuW(
+                        list,
+                        if s.kind == k { 3 } else { 0 },
+                        100 + k as usize,
+                        wide(&names::label(k).replace('&', "&&")).as_ptr(),
+                    );
+                }
+            }
+            item(list as usize, 0x10, "Bring a friend outside");
+        }
         item(86, 0, "Memorial");
         item(28, 0, "Rename pet…");
         item(0, 0x800, "");
@@ -1073,6 +1156,18 @@ unsafe fn build_menu(s: State) -> Handle {
             opt(14, if s.stay { 8 } else { 0 }, "Stay in place");
             opt(2, if s.paused { 8 } else { 0 }, "Pause motion");
             opt(3, 0, "Reset position");
+            for (id, label) in [
+                (90, "Quiet play"),
+                (91, "Reduce motion"),
+                (92, "Opaque high contrast"),
+                (93, "Ledge jumps"),
+            ] {
+                opt(
+                    id as usize,
+                    if s.settings.enabled(id) { 8 } else { 0 },
+                    label,
+                );
+            }
             opt(0, 0x800, "");
             for (i, name) in ["Small", "Medium", "Large"].iter().enumerate() {
                 opt(4 + i, if s.size == i { 8 } else { 0 }, name);
@@ -1088,6 +1183,7 @@ unsafe fn build_menu(s: State) -> Handle {
         );
     }
     item(0, 0x800, "");
+    item(87, 0, "&Keyboard controls");
     item(7, 0, "E&xit Tamagachi");
     popup
 }
@@ -1117,6 +1213,7 @@ unsafe extern "system" fn window(h: Handle, msg: u32, wp: usize, lp: isize) -> i
         return DefWindowProcW(h, msg, wp, lp);
     }
     match msg {
+        0x100 if s.panel_open => panel::keyboard::key(wp),
         0x21 => return 3, // WM_MOUSEACTIVATE -> MA_NOACTIVATE
         0x200 if s.grab.is_some() => drag_to(h, cursor()),
         0x200 => rub(h, lp),
@@ -1334,6 +1431,7 @@ unsafe fn open() -> Result<Handle, &'static str> {
             kind,
             class_icon: icon,
             owner: h,
+            settings: settings::Settings::load(),
             clock: focus::Clock::load(),
             care,
             save_error,

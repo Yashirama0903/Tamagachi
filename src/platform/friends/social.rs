@@ -51,6 +51,11 @@ unsafe fn schedule(ms: u32) {
         return;
     }
     if any() && !s.paused && !s.hidden && !s.stay {
+        let ms = if s.settings.quiet() && ms > 1000 {
+            ms * 3
+        } else {
+            ms
+        };
         SetTimer(s.owner, SOCIAL, ms, 0);
     } else {
         KillTimer(s.owner, SOCIAL);
@@ -358,6 +363,9 @@ pub(in crate::platform) unsafe fn start(request: Option<Activity>) -> bool {
     if !available(s) || s.panel_open || !any() || playing() {
         return false;
     }
+    if request.is_none() && s.settings.reduced() {
+        return false;
+    }
     if request.is_none() && s.rest_until.is_some_and(|t| t > std::time::Instant::now()) {
         return false;
     }
@@ -398,7 +406,7 @@ pub(in crate::platform) unsafe fn start(request: Option<Activity>) -> bool {
             schedule(6100);
             return true;
         }
-        journal::remember(host.kind, "Invited a friend over");
+        cues::emit(host.kind, Event::Meet);
         paint(host, host.at, Pose::Bounce(0), 0);
     }
     for a in d.actors {

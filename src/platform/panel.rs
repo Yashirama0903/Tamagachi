@@ -2,6 +2,7 @@
 use super::*;
 mod cards;
 mod glass;
+pub(super) mod keyboard;
 pub(super) use cards::PRESETS;
 use glass::{INK, MINT, MUTED, TILE, WHITE};
 
@@ -985,10 +986,16 @@ pub unsafe fn paint(h: Handle) {
         }
         let total = (w * height) as usize;
         std::ptr::write_bytes(dib.bits, 0, total);
-        Paper::from_dib(&dib, dpi).paint(s);
+        let paper = Paper::from_dib(&dib, dpi);
+        paper.paint(s);
+        keyboard::ring(&paper);
         GdiFlush();
         for c in std::slice::from_raw_parts_mut(dib.bits, total) {
-            *c = glass::compose(*c);
+            *c = if s.settings.opaque() && *c != 0 {
+                *c | 0xff000000
+            } else {
+                glass::compose(*c)
+            };
         }
         #[cfg(test)]
         if let Ok(folder) = std::env::var("TAMAGACHI_PREVIEW") {
@@ -1038,6 +1045,10 @@ pub unsafe fn paint(h: Handle) {
 }
 pub unsafe extern "system" fn proc(h: Handle, msg: u32, wp: usize, lp: isize) -> isize {
     match msg {
+        0x100 => {
+            keyboard::key(wp);
+            0
+        }
         0x21 => 3,
         UP | 0x200 => {
             let s = state();
@@ -1046,6 +1057,7 @@ pub unsafe extern "system" fn proc(h: Handle, msg: u32, wp: usize, lp: isize) ->
             let y = ((lp >> 16) as i16 as i32) * 96 / dpi;
             let id = hit(x, y);
             if msg == UP {
+                keyboard::reset();
                 HOVER.with(|v| v.set(0));
                 command(s.owner, id);
             } else {
@@ -1139,6 +1151,7 @@ pub unsafe fn open(h: Handle) {
     SetTimer(h, REFRESH, 30000, 0);
 }
 pub unsafe fn close() {
+    keyboard::reset();
     let s = state();
     if !s.panel_open {
         return;

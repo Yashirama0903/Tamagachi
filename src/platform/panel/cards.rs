@@ -14,8 +14,14 @@ pub(super) fn height(s: State) -> Option<i32> {
     }
 }
 
-#[derive(Clone, Copy)]
-struct Button(u32, i32, i32, i32, i32);
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Button(
+    pub(super) u32,
+    pub(super) i32,
+    pub(super) i32,
+    pub(super) i32,
+    pub(super) i32,
+);
 impl Button {
     fn contains(self, x: i32, y: i32) -> bool {
         let Self(_, l, t, w, h) = self;
@@ -57,6 +63,16 @@ fn alarm(relax: bool) -> [Button; 3] {
         Button(48, 139, 94, 100, 42),
         Button(46, 246, 94, 76, 42),
     ]
+}
+pub(super) fn buttons(s: State) -> Vec<Button> {
+    let mut list = match s.page {
+        Page::Timer => timer(s.clock).to_vec(),
+        Page::Alarm => alarm(s.clock.relax).to_vec(),
+        _ => CARE.to_vec(),
+    };
+    list.retain(|b| hit(s, b.1 + b.3 / 2, b.2 + b.4 / 2) == b.0);
+    list.push(CLOSE);
+    list
 }
 pub(super) fn hit(s: State, x: i32, y: i32) -> u32 {
     if CLOSE.contains(x, y) {
