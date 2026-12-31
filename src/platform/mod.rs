@@ -602,9 +602,7 @@ unsafe fn animate(h: Handle) {
         edit(|s| s.sparkle = s.sparkle.wrapping_add(1) % 6);
     }
     let next = match s.pose {
-        Pose::Trot(i, right)
-            if !social::playing() && !s.panel_open && !s.stay && !s.modal && !fullscreen(h) =>
-        {
+        Pose::Trot(i, right) if behavior::may_roam(s) && !fullscreen(h) => {
             let at = pos(h);
             let pt = cursor();
             let mid = center(at, s.side);
@@ -646,12 +644,14 @@ unsafe fn animate(h: Handle) {
                 }
             }
             edit(|s| s.care.advance(now()));
-            let mobile = s.rest_until.is_none_or(|t| std::time::Instant::now() >= t);
-            match behavior::idle(s.kind, pos(h), s.side, mobile) {
+            let mobile = behavior::may_roam(s)
+                && s.rest_until.is_none_or(|t| std::time::Instant::now() >= t);
+            let at = pos(h);
+            match behavior::idle(s.kind, at, s.side, mobile) {
                 behavior::Choice::Stay(p) => p,
                 behavior::Choice::Go(v) => {
                     edit(|s| s.visit = Some(v));
-                    Pose::Trot(0, false)
+                    v.start(at)
                 }
             }
         }

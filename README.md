@@ -4,7 +4,7 @@ An offline desktop companion for Windows 11 x64. The portable app uses Rust, Win
 
 ## Start with one pet
 
-Exit any older build by right-clicking the pet and choosing **Exit Tamagachi**. Extract the v0.9.1 ZIP and open **Tamagachi.exe**. This preview build is unsigned.
+Exit any older build by right-clicking the pet and choosing **Exit Tamagachi**. Extract the v0.10.0 ZIP and open **Tamagachi.exe**. This preview build is unsigned.
 
 Pick a portrait to preview a pet. Use **Back** to look around. Choose **Name pet (optional)** to set a nickname. You can also click your pet and choose **Rename** later. Leave the box empty and save to restore the original name. The green confirmation button locks in your permanent main pet. You can switch to earned friends later. Only the main pet advances quests.
 
@@ -38,6 +38,14 @@ If another app covers the pets, open **Tamagachi.exe** again to bring up the car
 
 Dragging, fetch and a timer alert can temporarily bring the selected pet forward even in desktop mode. Exclusive full-screen apps can cover Windows overlays.
 
+## Independent play
+
+Close the care card and move the pointer away from the pet. Every pet on the desktop makes its own choices. A healthy, energetic pet sets out on its first free turn and tries another outing after at most three quieter choices. Short walks and quick runs use separate destinations for each pet. Only a deliberate **Roam now** or fetch uses the long routing path.
+
+The dog's playful nature and a learned preference for fetch make runs more likely. A curious cat investigates icons more often. A tired pet favors rest and avoids sprints. An active pair can invite one another to play a game of copycat. One rolls, the other follows, then both jump. A pair short on running room can switch to a high five. A pet that just played with one friend looks for a different available partner next time.
+
+The translucent controls use the app's landscape and lighting for reflections. Moving the pointer across a button shifts its highlight. The native Windows menu and text entry dialog keep their system controls.
+
 ## Tricks and playmates
 
 Right-click the selected pet and choose **Show a trick** to see it stretch, sneeze, scratch, roll over or chase its tail. The same tricks come up on their own.
@@ -48,12 +56,12 @@ Open **Traits** to see your pet's cursor response and favorite activity. Biscuit
 
 ## Everyday controls
 
-- Click **Roam now** on the care card or in the tray menu to start walking immediately. This clears Pause and Stay. Your pet also wanders automatically behind normal windows when the card is closed. It pauses near your pointer so you can grab it.
+- Click **Roam now** (**Resume** while paused or staying put) on the care card or in the tray menu to start walking immediately. This clears Pause and Stay. Your pet also wanders automatically behind normal windows when the card is closed. It pauses near your pointer so you can grab it.
 - The pet walks around desktop icons and their labels. Tamagachi checks positions about every three seconds through Windows accessibility. It never reads file contents or stores filenames. If Windows cannot provide positions, the pet initially avoids the left quarter of the desktop. After a successful scan it keeps the last known layout until the next successful scan.
 - Drag to move it. Right-click for **Size and movement** to keep it in place, pause, reset, or keep it above apps. Small, Medium and Large are 64, 96 and 144 logical pixels, adjusted for display scaling.
 - Click the pet to see its stats. Rub it with your pointer to build bond.
 - Click or right-click the pet icon beside the clock, including in the hidden icons area, to feed, play or check quests. Right-clicking the pet gives the same menu. Windows controls tray placement. Hiding is disabled if the tray is unavailable.
-- Choose **Play fetch** or **Play**. Drag and hold the ball still, then release to place it. Flick to send it farther. The red-and-white ball rolls as you drag, throw and retrieve it. Your pet runs to the landing spot and carries the ball back. The game uses the current monitor and leaves the taskbar clear. Blocked throws land in nearby reachable space. Right-click the ball or leave it idle for 15 seconds to finish. Starting fetch resumes motion and temporarily brings the pet forward.
+- Choose **Play fetch** or **Play**. Drag and hold the ball still, then release to place it. Flick to send it farther. The plain red ball keeps its size during the throw and return. Your pet runs to the landing spot and carries the ball back. The game uses the current monitor and leaves the taskbar clear. Blocked throws land in nearby reachable space. Right-click the ball or leave it idle for 15 seconds to finish. Starting fetch resumes motion and temporarily brings the pet forward.
 
 ## Pomodoro
 
@@ -75,7 +83,7 @@ A meal adds 34 fullness. One point lasts 1,000 seconds, so normal care works out
 
 A pet can ask for food at 22 fullness or below. Each species can also learn times for meals, fetch and naps. The app looks for a matching half-hour either side of the current time on at least three distinct days in the preceding two weeks. It skips suggestions that conflict with current needs and waits at least three hours between prompts per pet. Care prompts stay quiet during focus and breaks. Toggle **Care reminders** in the right-click menu to silence prompts. This does not erase the local history. Only in-app care events contribute.
 
-The held ball follows the mouse with v0.4 tracking. Velocity comes from the cursor even when an icon nudges the visible ball aside. The stripe rotates with movement and slows after landing. The ball checks obstacles during flight and bounces. A low overhang can flatten the arc. The biome also counts as an obstacle.
+The held ball follows the mouse with v0.4 tracking. Velocity comes from the cursor even when an icon nudges the visible ball aside. The ball checks obstacles during flight and bounces. A low overhang can flatten the arc. The biome also counts as an obstacle.
 
 ## Earn the other five pets
 
@@ -100,6 +108,7 @@ Use stable Rust for Windows x64 with its linker. The project has no external cra
 ```powershell
 cargo fmt --check
 cargo test --locked --all-targets
+cargo test --locked autonomous_desktop -- --ignored --nocapture
 cargo test --locked live_overlay -- --ignored --nocapture
 cargo test --locked sample_icons -- --ignored --nocapture
 cargo test --release --locked six_pet_session -- --ignored --nocapture
@@ -107,4 +116,4 @@ cargo build --release --locked
 cargo run --example package --locked
 ```
 
-The icon packager creates `dist/v0.9.1/Tamagachi.exe`. Add the launch notes from `docs/Start-Here.txt` beside the executable before zipping. See [v0.9.1 verification](docs/v0.9.1.md), [v0.9.0 verification](docs/v0.9.0.md), [v0.8.0 verification](docs/v0.8.0.md), [v0.7.0 verification](docs/v0.7.0.md), [v0.6.0 verification](docs/v0.6.0.md), [v0.5.0 verification](docs/v0.5.0.md), [v0.4.0 verification](docs/v0.4.0.md), [v0.3.0 verification](docs/v0.3.0.md), [v0.2.0 checks](docs/v0.2.0.md), [original overlay](docs/phase-1.md) and the [project specification](docs/tamagotchi-codex-spec.md). Future milestones include genetics and parkour.
+The icon packager creates `dist/v0.10.0/Tamagachi.exe`. Add the launch notes from `docs/Start-Here.txt` beside the executable before zipping. See [v0.10.0 verification](docs/v0.10.0.md), [v0.9.0 verification](docs/v0.9.0.md), [v0.8.0 verification](docs/v0.8.0.md), [v0.7.0 verification](docs/v0.7.0.md), [v0.6.0 verification](docs/v0.6.0.md), [v0.5.0 verification](docs/v0.5.0.md), [v0.4.0 verification](docs/v0.4.0.md), [v0.3.0 verification](docs/v0.3.0.md), [v0.2.0 checks](docs/v0.2.0.md), [original overlay](docs/phase-1.md) and the [project specification](docs/tamagotchi-codex-spec.md). See the [development roadmap](docs/roadmap.md) for the next milestones.

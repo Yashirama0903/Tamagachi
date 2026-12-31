@@ -194,19 +194,17 @@ fn outing(at: Point, side: i32, area: Rect, fast: bool, roll: u32) -> Option<Vis
     None
 }
 
+// Central gate for both starting and continuing independent trips. Manual
+// requests can bypass a rest period, but never a drag, panel or timer.
+pub(super) fn may_roam(s: State) -> bool {
+    social::available(s) && !s.panel_open && !social::playing()
+}
 pub(super) unsafe fn idle(k: Species, at: Point, side: i32, mobile: bool) -> Choice {
     use drive::Intent::{Explore, Favorite, Groom, Inspect, Nap, Run};
     let s = state();
     let seed = s.profile.map_or(0, |p| p.seed);
     let m = routines::memory(k);
     let c = care(k);
-    let mobile = mobile
-        && !social::playing()
-        && !s.modal
-        && !s.panel_open
-        && !s.stay
-        && s.game.is_none()
-        && s.grab.is_none();
     let t = now();
     let (intent, roll) = drive::decide(k, seed, c, m, mobile, t);
     let right = roll & 0x100 != 0;
@@ -279,6 +277,16 @@ pub(super) fn toward(a: Point, b: Point, stride: i32) -> Point {
     }
 }
 impl Visit {
+    pub fn start(self, at: Point) -> Pose {
+        let right = match self {
+            Self::Outing { goal, .. } | Self::Inspect(goal, _) | Self::Dodge(goal, _) => {
+                goal.x >= at.x
+            }
+            Self::Follow => false,
+        };
+        Pose::Trot(0, right)
+    }
+
     pub fn step(
         self,
         at: Point,
@@ -290,30 +298,30 @@ impl Visit {
     ) -> (Point, Pose) {
         let mid = center(at, side);
         let d = route::distance(mid, pt);
-        if let Self::Outing { goal, fast } = self {
-            let safe = route::safe(at, area, side);
-            if safe != at {
-                return (safe, Pose::Idle);
-            }
-            let stride = if fast { side / 6 } else { side / 14 };
-            let next = toward(at, goal, stride.max(3));
-            if d < side as f64 * 0.65
-                || !route::clear(at, next, area, side)
-                || !unsafe { friends::separated(next, side, h) }
-            {
-                return (at, Pose::Idle);
-            }
-            let pose = if next != goal {
-                Pose::Trot(i.wrapping_add(1), goal.x >= at.x)
-            } else if fast {
-                Pose::Bounce(0)
-            } else {
-                Pose::Idle
-            };
-            return (next, pose);
-        }
         let (target, right, action, limit) = match self {
-            Self::Outing { .. } => unreachable!(),
+            Self::Outing { goal, fast } => {
+                let safe = route::safe(at, area, side);
+                if safe != at {
+                    return (safe, Pose::Idle);
+                }
+                let stride = if fast { side / 6 } else { side / 14 };
+                let next = toward(at, goal, stride.max(3));
+                if d < side as f64 * 0.65
+                    || !route::clear(at, next, area, side)
+                    || !unsafe { friends::separated(next, side, h) }
+                {
+                    return (at, Pose::Idle);
+                }
+                let pose = if next != goal {
+                    Pose::Trot(i.wrapping_add(1), goal.x >= at.x)
+                } else if fast {
+                    Pose::Bounce(0)
+                } else {
+                    Pose::Idle
+                };
+                return (next, pose);
+            }
+
             Self::Inspect(p, r) => (p, r, Trick::Peek, 68),
             Self::Follow => {
                 if d > side as f64 * 4.5 {
@@ -349,6 +357,47 @@ impl Visit {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn outings_respect_the_whole_work_area_and_settle() {
+        let work = Rect {
+            left: 0,
+            top: 0,
+            right: 1600,
+            bottom: 900,
+        };
+        let start = Point { x: 900, y: 420 };
+        for fast in [false, true] {
+            let v = outing(start, 96, work, fast, 4).unwrap();
+            let mut at = start;
+            for i in 0..100 {
+                let (p, pose) = v.step(at, 96, work, Point::default(), i, 0);
+                assert!(route::clear(at, p, work, 96));
+                at = p;
+                if !matches!(pose, Pose::Trot(..)) {
+                    assert_eq!(pose, if fast { Pose::Bounce(0) } else { Pose::Idle });
+                    break;
+                }
+                assert!(i < 99);
+            }
+            assert_ne!(at, start);
+            assert_eq!(
+                v.step(start, 96, work, center(start, 96), 0, 0),
+                (start, Pose::Idle)
+            );
+        }
+        assert!(outing(
+            Point::default(),
+            96,
+            Rect {
+                right: 96,
+                bottom: 96,
+                ..work
+            },
+            true,
+            1
+        )
+        .is_none());
+    }
     #[test]
     fn pets_react_to_attention_boredom_neglect_and_needs() {
         let mut c = Care::default();

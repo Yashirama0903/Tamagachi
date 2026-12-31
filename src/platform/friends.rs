@@ -323,12 +323,7 @@ unsafe fn tick(mut f: Friend) {
     let mid = center(cur, f.side);
     let work = monitor(mid).work;
     let mut at = route::safe(cur, work, f.side);
-    let mobile = !s.stay
-        && !s.panel_open
-        && !s.modal
-        && s.grab.is_none()
-        && s.game.is_none()
-        && !social::playing();
+    let mobile = behavior::may_roam(s);
     let next = match (f.pose, f.visit) {
         (Pose::Trot(i, _), Some(v)) if mobile => {
             let (next, gait) = v.step(at, f.side, work, cursor(), i, f.h);
@@ -339,7 +334,7 @@ unsafe fn tick(mut f: Friend) {
             behavior::Choice::Stay(p) => p,
             behavior::Choice::Go(v) => {
                 f.visit = Some(v);
-                Pose::Trot(0, false)
+                v.start(at)
             }
         },
         (p, _) => behavior::next_frame(p).unwrap_or(Pose::Idle),

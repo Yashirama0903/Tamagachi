@@ -1,8 +1,19 @@
-Tamagachi v0.9.1  |  Windows 11 x64  |  Portable preview
+Tamagachi v0.10.0  |  Windows 11 x64  |  Portable preview
 
 Right-click your old pet and choose Exit Tamagachi. Extract this ZIP
 to a new folder and open Tamagachi.exe. This build is unsigned.
 Your existing local save is reused. Choose a starter on first launch.
+
+LET THEM PLAY
+Close the care card and give your pet a little room. A lively pet
+can take off on its own. Others explore, groom or settle down.
+With two or more pets on the same screen, watch for one to visit
+another. They may even copy each other's rolls and jump together.
+
+If they stay still, move the pointer away. Check Size and movement
+for Pause motion or Stay in place. Resume clears both. Focus timers
+and full-screen apps also give pets quiet time. Meals, fetch rewards
+and quests still depend on you.
 
 BRING PETS TO THE FRONT
 Click a pet and choose Bring to front to keep all pets above your

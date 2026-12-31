@@ -269,7 +269,8 @@ unsafe fn plan(request: Option<Activity>, n: usize) -> Option<Duo> {
     let anchor = group[0];
     let side = s.side;
     let work = monitor(center(anchor.at, side)).work;
-    let mut others = group[1..].to_vec();
+    let pointer = cursor();
+    let others = &mut group[1..];
     let last = LAST.with(Cell::get);
     others.sort_by_key(|a| {
         let repeat =
@@ -277,7 +278,7 @@ unsafe fn plan(request: Option<Activity>, n: usize) -> Option<Duo> {
         (repeat, route::distance(a.at, anchor.at) as i32)
     });
     let gap = side - side / 5;
-    for visitor in others {
+    for &visitor in &group[1..] {
         if monitor(center(visitor.at, side)).work != work {
             continue;
         }
@@ -286,13 +287,14 @@ unsafe fn plan(request: Option<Activity>, n: usize) -> Option<Duo> {
                 let pose = if a.h == s.owner {
                     s.pose
                 } else {
-                    get(a.kind).unwrap().pose
+                    let Some(f) = get(a.kind) else { return true };
+                    f.pose
                 };
                 matches!(
                     pose,
                     Pose::Nap(..) | Pose::Eat(..) | Pose::Rub(..) | Pose::Act(..)
                 ) || fullscreen(a.h)
-                    || route::distance(center(a.at, side), cursor()) < side as f64 * 0.62
+                    || route::distance(center(a.at, side), pointer) < side as f64 * 0.62
             })
         {
             continue;
